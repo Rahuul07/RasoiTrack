@@ -9,6 +9,7 @@ import Contact from './pages/guest/Contact'
 import Login from './pages/Login'
 
 import Register from './pages/guest/Register'
+import ForgotPassword from './pages/guest/ForgotPassword'
 
 import './styles/App.css'
 
@@ -24,7 +25,7 @@ function App() {
           <Route path="/Login" element={<Login />} />
 
           <Route path="/register" element={<Register />} />
-          
+          <Route path="/forgot-password" element={<ForgotPassword />} /> 
         </Route>
       </Routes>
     </BrowserRouter>
