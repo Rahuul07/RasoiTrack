@@ -20,5 +20,5 @@ backend/target/
 # Logs
 *.log
 
-//$env:DB_PASSWORD = 'YOUR_MYSQL_PASSWORD'
+//$env:DB_PASSWORD = 'Rahul@mysql26'
 //.\mvnw.cmd spring-boot:run

@@ -1,0 +1,25 @@
+-- DOCUMENTATION ONLY. This file intentionally contains no CREATE TABLE statements.
+-- The following nine tables already exist in rasoi_track and must be preserved:
+-- users
+-- contact_messages
+-- password_reset_tokens
+-- meal_attendance
+-- monthly_bills
+-- extra_items
+-- extra_item_prices
+-- extra_orders
+-- payments
+--
+-- Their exact DDL, indexes, foreign keys and CHECK expressions must be captured
+-- from the actual database before writing any rebuild/restore script.
+
+-- Verified from the user's database inspection:
+-- Existing CHECK constraints:
+-- extra_item_prices.chk_price_amount: price >= 0
+-- extra_item_prices.chk_price_dates: effective_until IS NULL OR effective_until >= effective_from
+-- extra_items.chk_item_price: price >= 0
+-- extra_orders.chk_extra_amount: unit_price >= 0 AND total_amount >= 0
+-- extra_orders.chk_extra_quantity: quantity > 0
+-- monthly_bills.chk_billing_dates: billing_end_date IS NULL OR billing_end_date >= billing_start_date
+-- monthly_bills.chk_monthly_fee: monthly_fee >= 0
+-- payments.chk_payment_amount: amount_paid > 0

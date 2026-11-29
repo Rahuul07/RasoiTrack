@@ -1,0 +1,13 @@
+-- RasoiTrack migration tracking guidance (documentation only).
+-- Recommended future table:
+--
+-- CREATE TABLE schema_migrations (
+--   migration_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+--   version VARCHAR(50) NOT NULL UNIQUE,
+--   description VARCHAR(255) NOT NULL,
+--   applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+--   applied_by VARCHAR(100) NULL
+-- );
+--
+-- Add a migration record only after its SQL has completed and been verified.
+-- Never mark a failed or partially applied migration as complete.
