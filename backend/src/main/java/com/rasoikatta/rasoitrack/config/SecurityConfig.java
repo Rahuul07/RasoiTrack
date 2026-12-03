@@ -1,14 +1,15 @@
+
 package com.rasoikatta.rasoitrack.config;
 
 import java.util.Base64;
-
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -18,12 +19,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
-
-
-
-import com.nimbusds.jose.jwk.source.ImmutableSecret;
-
-
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
@@ -35,16 +32,21 @@ public class SecurityConfig {
     }
 
     @Bean
-    public JwtEncoder jwtEncoder(@Value("${app.jwt.secret}") String secret) {
+    public JwtEncoder jwtEncoder(
+            @Value("${app.jwt.secret}") String secret) {
+
         SecretKey secretKey = getSecretKey(secret);
         return new NimbusJwtEncoder(new ImmutableSecret<>(secretKey));
     }
 
     @Bean
-    public JwtDecoder jwtDecoder(@Value("${app.jwt.secret}") String secret) {
+    public JwtDecoder jwtDecoder(
+            @Value("${app.jwt.secret}") String secret) {
+
         SecretKey secretKey = getSecretKey(secret);
 
-        return NimbusJwtDecoder.withSecretKey(secretKey)
+        return NimbusJwtDecoder
+                .withSecretKey(secretKey)
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
     }
@@ -55,24 +57,66 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public JwtAuthenticationConverter jwtAuthenticationConverter() {
+
+        JwtGrantedAuthoritiesConverter authoritiesConverter =
+                new JwtGrantedAuthoritiesConverter();
+
+        authoritiesConverter.setAuthoritiesClaimName("role");
+        authoritiesConverter.setAuthorityPrefix("ROLE_");
+
+        JwtAuthenticationConverter converter =
+                new JwtAuthenticationConverter();
+
+        converter.setJwtGrantedAuthoritiesConverter(authoritiesConverter);
+
+        return converter;
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http) throws Exception {
 
         http
             .csrf(csrf -> csrf.disable())
+
             .sessionManagement(session ->
-                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                session.sessionCreationPolicy(
+                    SessionCreationPolicy.STATELESS
+                )
             )
+
             .authorizeHttpRequests(auth -> auth
+
+                // Public APIs
                 .requestMatchers(
                     "/api/users/register",
                     "/api/auth/login",
                     "/api/health"
-                   
                 ).permitAll()
+
+                // Admin-only APIs
+                .requestMatchers("/api/admin/**")
+                .hasRole("ADMIN")
+
+                // Owner-only APIs
+                .requestMatchers("/api/owner/**")
+                .hasRole("OWNER")
+
+                // Customer-only APIs
+                .requestMatchers("/api/customer/**")
+                .hasRole("CUSTOMER")
+
+                // All other APIs require a valid JWT
                 .anyRequest().authenticated()
             )
+
             .oauth2ResourceServer(oauth2 ->
-                oauth2.jwt(Customizer.withDefaults())
+                oauth2.jwt(jwt ->
+                    jwt.jwtAuthenticationConverter(
+                        jwtAuthenticationConverter()
+                    )
+                )
             );
 
         return http.build();

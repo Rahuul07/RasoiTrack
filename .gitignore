@@ -20,5 +20,7 @@ backend/target/
 # Logs
 *.log
 
-//$env:DB_PASSWORD = 'Rahul@mysql26'
+
+
+//FOR BACKEND STARTING PERPOSE ONLY  
 //.\mvnw.cmd spring-boot:run
