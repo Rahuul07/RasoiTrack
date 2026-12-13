@@ -1,7 +1,10 @@
 
 package com.rasoikatta.rasoitrack.controller;
 
+import com.rasoikatta.rasoitrack.dto.CreateMembershipRequest;
 import com.rasoikatta.rasoitrack.service.OwnerCustomerService;
+
+import jakarta.validation.Valid;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -29,5 +32,36 @@ public class OwnerCustomerController {
         return ResponseEntity.ok(
                 ownerCustomerService.getAllCustomers(search)
         );
+    }
+
+    @GetMapping("/{customerId}")
+    public ResponseEntity<?> getCustomerProfile(
+            @PathVariable Long customerId) {
+
+        try {
+            return ResponseEntity.ok(
+                    ownerCustomerService.getCustomerProfile(customerId)
+            );
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+    @PostMapping("/{customerId}/memberships")
+    public ResponseEntity<?> createMembership(
+            @PathVariable Long customerId,
+            @Valid @RequestBody CreateMembershipRequest request) {
+
+        try {
+            return ResponseEntity.status(201).body(
+                    ownerCustomerService.createMembership(
+                            customerId, request
+                    )
+            );
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("message", exception.getMessage())
+            );
+        }
     }
 }

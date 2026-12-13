@@ -1,6 +1,7 @@
 
 package com.rasoikatta.rasoitrack.service;
 
+import com.rasoikatta.rasoitrack.dto.CreateMembershipRequest;
 import com.rasoikatta.rasoitrack.entity.CustomerMembership;
 import com.rasoikatta.rasoitrack.entity.CustomerMembership.MembershipStatus;
 import com.rasoikatta.rasoitrack.entity.User;
@@ -95,6 +96,115 @@ public class OwnerCustomerService {
         }
 
         return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getCustomerProfile(Long customerId) {
+
+        User customer = userRepository
+                .findByUserIdAndRole(customerId, User.Role.CUSTOMER)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Customer not found."));
+
+        Map<String, Object> profile = new LinkedHashMap<>();
+
+        profile.put("customerId", customer.getUserId());
+        profile.put("fullName", customer.getFullName());
+        profile.put("email", customer.getEmail());
+        profile.put("phone", customer.getPhone());
+        profile.put("accountStatus",
+                customer.getAccountStatus().name());
+
+        List<CustomerMembership> memberships =
+                membershipRepository
+                        .findAllByCustomer_UserIdOrderByJoiningDateDesc(
+                                customerId
+                        );
+
+        List<Map<String, Object>> membershipHistory =
+                new ArrayList<>();
+
+        for (CustomerMembership membership : memberships) {
+
+            Map<String, Object> membershipData =
+                    new LinkedHashMap<>();
+
+            membershipData.put("membershipId",
+                    membership.getMembershipId());
+            membershipData.put("joiningDate",
+                    membership.getJoiningDate());
+            membershipData.put("leavingDate",
+                    membership.getLeavingDate());
+            membershipData.put("membershipStatus",
+                    membership.getMembershipStatus().name());
+            membershipData.put("remarks",
+                    membership.getRemarks());
+
+            membershipHistory.add(membershipData);
+        }
+
+        profile.put("membershipHistory", membershipHistory);
+
+        return profile;
+    }
+
+    @Transactional
+    public Map<String, Object> createMembership(
+            Long customerId,
+            CreateMembershipRequest request) {
+
+        User customer = userRepository
+                .findByUserIdAndRole(customerId, User.Role.CUSTOMER)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Customer not found."));
+
+        if (customer.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new IllegalArgumentException(
+                    "Cannot create membership for an inactive customer."
+            );
+        }
+
+        boolean alreadyHasActiveMembership =
+                membershipRepository
+                        .findFirstByCustomer_UserIdAndMembershipStatusOrderByJoiningDateDesc(
+                                customerId,
+                                MembershipStatus.ACTIVE
+                        )
+                        .isPresent();
+
+        if (alreadyHasActiveMembership) {
+            throw new IllegalArgumentException(
+                    "Customer already has an active membership."
+            );
+        }
+
+        CustomerMembership membership = new CustomerMembership();
+
+        membership.setCustomer(customer);
+        membership.setJoiningDate(request.getJoiningDate());
+        membership.setMembershipStatus(MembershipStatus.ACTIVE);
+
+        String remarks = request.getRemarks();
+        membership.setRemarks(
+                remarks == null || remarks.isBlank()
+                        ? null
+                        : remarks.trim()
+        );
+
+        CustomerMembership savedMembership =
+                membershipRepository.save(membership);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+
+        response.put("message", "Customer membership created successfully.");
+        response.put("customerId", customer.getUserId());
+        response.put("membershipId", savedMembership.getMembershipId());
+        response.put("joiningDate", savedMembership.getJoiningDate());
+        response.put("membershipStatus",
+                savedMembership.getMembershipStatus().name());
+        response.put("remarks", savedMembership.getRemarks());
+
+        return response;
     }
 
     private boolean contains(String value, String keyword) {
