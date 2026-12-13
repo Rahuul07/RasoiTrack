@@ -15,27 +15,11 @@ public class CustomerDiscontinuation {
     private Long discontinuationId;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumns({
-        @JoinColumn(
-            name = "membership_id",
-            referencedColumnName = "membership_id",
-            nullable = false
-        ),
-        @JoinColumn(
-            name = "customer_id",
-            referencedColumnName = "customer_id",
-            nullable = false
-        )
-    })
+    @JoinColumn(name = "membership_id", nullable = false)
     private CustomerMembership membership;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(
-        name = "customer_id",
-        referencedColumnName = "user_id",
-        insertable = false,
-        updatable = false
-    )
+    @JoinColumn(name = "customer_id", nullable = false)
     private User customer;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -68,6 +52,10 @@ public class CustomerDiscontinuation {
 
     public User getCustomer() {
         return customer;
+    }
+
+    public void setCustomer(User customer) {
+        this.customer = customer;
     }
 
     public User getRecordedBy() {

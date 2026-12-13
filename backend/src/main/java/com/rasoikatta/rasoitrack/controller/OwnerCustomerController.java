@@ -2,6 +2,7 @@
 package com.rasoikatta.rasoitrack.controller;
 
 import com.rasoikatta.rasoitrack.dto.CreateMembershipRequest;
+import com.rasoikatta.rasoitrack.dto.EndMembershipRequest;
 import com.rasoikatta.rasoitrack.service.OwnerCustomerService;
 
 import jakarta.validation.Valid;
@@ -63,5 +64,22 @@ public class OwnerCustomerController {
                     Map.of("message", exception.getMessage())
             );
         }
+    }
+
+    @PostMapping("/{customerId}/memberships/{membershipId}/discontinuation")
+    public ResponseEntity<?> endMembership(
+            @PathVariable Long customerId,
+            @PathVariable Long membershipId,
+            @Valid @RequestBody EndMembershipRequest request,
+            Authentication authentication) {
+
+        return ResponseEntity.ok(
+                ownerCustomerService.endMembership(
+                        customerId,
+                        membershipId,
+                        request,
+                        authentication.getName()
+                )
+        );
     }
 }

@@ -12,9 +12,12 @@ public interface CustomerDiscontinuationRepository
 
     boolean existsByMembership_MembershipId(Long membershipId);
 
-    Optional<CustomerDiscontinuation>
-    findByMembership_MembershipId(Long membershipId);
+    Optional<CustomerDiscontinuation> findByMembership_MembershipId(
+            Long membershipId
+    );
 
     List<CustomerDiscontinuation>
-    findAllByCustomer_UserIdOrderByEffectiveLastDateDesc(Long customerId);
+    findAllByMembership_Customer_UserIdOrderByEffectiveLastDateDesc(
+            Long customerId
+    );
 }
