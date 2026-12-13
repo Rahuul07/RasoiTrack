@@ -2,10 +2,11 @@
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.RegisterRequest;
+import com.rasoikatta.rasoitrack.dto.CreateOwnerRequest;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,13 +14,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserService {
 
     private final UserRepository userRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
-    public UserService(UserRepository userRepository) {
+    public UserService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder) {
+
         this.userRepository = userRepository;
-        this.passwordEncoder = new BCryptPasswordEncoder();
+        this.passwordEncoder = passwordEncoder;
     }
 
+    // Public registration: always creates a CUSTOMER.
     @Transactional
     public User registerCustomer(RegisterRequest request) {
 
@@ -54,10 +59,51 @@ public class UserService {
             passwordEncoder.encode(request.getPassword())
         );
 
-        // Public registration always creates a CUSTOMER.
         user.setRole(User.Role.CUSTOMER);
         user.setAccountStatus(User.AccountStatus.ACTIVE);
 
         return userRepository.save(user);
+    }
+
+    // Admin creates an OWNER account.
+    @Transactional
+    public User createOwner(CreateOwnerRequest request) {
+
+        String email = request.getEmail().trim().toLowerCase();
+
+        if (userRepository.existsByEmail(email)) {
+            throw new IllegalArgumentException(
+                "An account with this email already exists."
+            );
+        }
+
+        String phone = request.getPhone();
+
+        if (phone != null && !phone.isBlank()) {
+            phone = phone.trim();
+
+            if (userRepository.existsByPhone(phone)) {
+                throw new IllegalArgumentException(
+                    "An account with this phone number already exists."
+                );
+            }
+        } else {
+            phone = null;
+        }
+
+        User owner = new User();
+
+        owner.setFullName(request.getFullName().trim());
+        owner.setEmail(email);
+        owner.setPhone(phone);
+        owner.setPasswordHash(
+            passwordEncoder.encode(request.getPassword())
+        );
+
+        // This method creates OWNER accounts only.
+        owner.setRole(User.Role.OWNER);
+        owner.setAccountStatus(User.AccountStatus.ACTIVE);
+
+        return userRepository.save(owner);
     }
 }
