@@ -56,7 +56,7 @@ public class AdminController {
 
         List<Map<String, Object>> owners = userService.getAllOwners()
             .stream()
-            .map(this::ownerResponse)
+            .map(this::userResponse)
             .toList();
 
         return ResponseEntity.ok(owners);
@@ -76,7 +76,7 @@ public class AdminController {
                     "message", active
                         ? "Owner account activated successfully."
                         : "Owner account deactivated successfully.",
-                    "owner", ownerResponse(owner)
+                    "owner", userResponse(owner)
                 )
             );
 
@@ -87,17 +87,56 @@ public class AdminController {
         }
     }
 
-    // Return safe Owner information without password hashes.
-    private Map<String, Object> ownerResponse(User owner) {
+    // Admin views all Customers.
+    @GetMapping("/customers")
+    public ResponseEntity<List<Map<String, Object>>> getAllCustomers() {
+
+        List<Map<String, Object>> customers = userService.getAllCustomers()
+            .stream()
+            .map(this::userResponse)
+            .toList();
+
+        return ResponseEntity.ok(customers);
+    }
+
+    // Admin activates or deactivates a Customer.
+    @PatchMapping("/customers/{customerId}/status")
+    public ResponseEntity<?> updateCustomerStatus(
+            @PathVariable Long customerId,
+            @RequestParam boolean active) {
+
+        try {
+            User customer = userService.updateCustomerStatus(
+                customerId, active
+            );
+
+            return ResponseEntity.ok(
+                Map.of(
+                    "message", active
+                        ? "Customer account activated successfully."
+                        : "Customer account deactivated successfully.",
+                    "customer", userResponse(customer)
+                )
+            );
+
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                Map.of("message", exception.getMessage())
+            );
+        }
+    }
+
+    // Safe response: never expose password hashes.
+    private Map<String, Object> userResponse(User user) {
 
         Map<String, Object> response = new LinkedHashMap<>();
 
-        response.put("userId", owner.getUserId());
-        response.put("fullName", owner.getFullName());
-        response.put("email", owner.getEmail());
-        response.put("phone", owner.getPhone());
-        response.put("role", owner.getRole().name());
-        response.put("accountStatus", owner.getAccountStatus().name());
+        response.put("userId", user.getUserId());
+        response.put("fullName", user.getFullName());
+        response.put("email", user.getEmail());
+        response.put("phone", user.getPhone());
+        response.put("role", user.getRole().name());
+        response.put("accountStatus", user.getAccountStatus().name());
 
         return response;
     }

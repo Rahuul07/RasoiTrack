@@ -57,9 +57,7 @@ public class UserService {
         user.setFullName(request.getFullName().trim());
         user.setEmail(email);
         user.setPhone(phone);
-        user.setPasswordHash(
-            passwordEncoder.encode(request.getPassword())
-        );
+        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
 
         user.setRole(User.Role.CUSTOMER);
         user.setAccountStatus(User.AccountStatus.ACTIVE);
@@ -98,9 +96,7 @@ public class UserService {
         owner.setFullName(request.getFullName().trim());
         owner.setEmail(email);
         owner.setPhone(phone);
-        owner.setPasswordHash(
-            passwordEncoder.encode(request.getPassword())
-        );
+        owner.setPasswordHash(passwordEncoder.encode(request.getPassword()));
 
         owner.setRole(User.Role.OWNER);
         owner.setAccountStatus(User.AccountStatus.ACTIVE);
@@ -108,7 +104,7 @@ public class UserService {
         return userRepository.save(owner);
     }
 
-    // Admin views all Owner accounts.
+    // Admin views all Owners.
     @Transactional(readOnly = true)
     public List<User> getAllOwners() {
         return userRepository.findAllByRole(User.Role.OWNER);
@@ -125,11 +121,32 @@ public class UserService {
             );
 
         owner.setAccountStatus(
-            active
-                ? User.AccountStatus.ACTIVE
-                : User.AccountStatus.INACTIVE
+            active ? User.AccountStatus.ACTIVE : User.AccountStatus.INACTIVE
         );
 
         return userRepository.save(owner);
+    }
+
+    // Admin views all Customers.
+    @Transactional(readOnly = true)
+    public List<User> getAllCustomers() {
+        return userRepository.findAllByRole(User.Role.CUSTOMER);
+    }
+
+    // Admin activates or deactivates a Customer.
+    @Transactional
+    public User updateCustomerStatus(Long customerId, boolean active) {
+
+        User customer = userRepository
+            .findByUserIdAndRole(customerId, User.Role.CUSTOMER)
+            .orElseThrow(() ->
+                new IllegalArgumentException("Customer account not found.")
+            );
+
+        customer.setAccountStatus(
+            active ? User.AccountStatus.ACTIVE : User.AccountStatus.INACTIVE
+        );
+
+        return userRepository.save(customer);
     }
 }
