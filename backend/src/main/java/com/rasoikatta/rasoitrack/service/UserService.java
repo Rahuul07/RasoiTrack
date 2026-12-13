@@ -10,6 +10,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 @Service
 public class UserService {
 
@@ -100,9 +102,33 @@ public class UserService {
             passwordEncoder.encode(request.getPassword())
         );
 
-        // This method creates OWNER accounts only.
         owner.setRole(User.Role.OWNER);
         owner.setAccountStatus(User.AccountStatus.ACTIVE);
+
+        return userRepository.save(owner);
+    }
+
+    // Admin views all Owner accounts.
+    @Transactional(readOnly = true)
+    public List<User> getAllOwners() {
+        return userRepository.findAllByRole(User.Role.OWNER);
+    }
+
+    // Admin activates or deactivates an Owner.
+    @Transactional
+    public User updateOwnerStatus(Long ownerId, boolean active) {
+
+        User owner = userRepository
+            .findByUserIdAndRole(ownerId, User.Role.OWNER)
+            .orElseThrow(() ->
+                new IllegalArgumentException("Owner account not found.")
+            );
+
+        owner.setAccountStatus(
+            active
+                ? User.AccountStatus.ACTIVE
+                : User.AccountStatus.INACTIVE
+        );
 
         return userRepository.save(owner);
     }
