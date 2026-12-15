@@ -1,0 +1,133 @@
+
+package com.rasoikatta.rasoitrack.service;
+
+import com.rasoikatta.rasoitrack.dto.AbsenceRequestResponse;
+import com.rasoikatta.rasoitrack.dto.ReviewAbsenceRequest;
+import com.rasoikatta.rasoitrack.entity.CustomerAbsenceRequest;
+import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
+import com.rasoikatta.rasoitrack.repository.UserRepository;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+public class OwnerAbsenceService {
+
+    private final CustomerAbsenceRequestRepository absenceRequestRepository;
+    private final UserRepository userRepository;
+
+    public OwnerAbsenceService(
+            CustomerAbsenceRequestRepository absenceRequestRepository,
+            UserRepository userRepository) {
+        this.absenceRequestRepository = absenceRequestRepository;
+        this.userRepository = userRepository;
+    }
+
+    private User getActiveOwner(String ownerEmail) {
+
+        User owner = userRepository.findByEmail(ownerEmail)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Owner account not found"));
+
+        if (owner.getRole() != User.Role.OWNER) {
+            throw new IllegalArgumentException("Only Owners can review absence requests");
+        }
+
+        if (owner.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new IllegalArgumentException("Owner account is inactive");
+        }
+
+        return owner;
+    }
+
+    @Transactional(readOnly = true)
+    public List<AbsenceRequestResponse> getPendingRequests(String ownerEmail) {
+
+        getActiveOwner(ownerEmail);
+
+        return absenceRequestRepository
+                .findAllByRequestStatusOrderByCreatedAtAsc(
+                        CustomerAbsenceRequest.RequestStatus.PENDING)
+                .stream()
+                .map(AbsenceRequestResponse::new)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AbsenceRequestResponse> getAllRequests(String ownerEmail) {
+
+        getActiveOwner(ownerEmail);
+
+        return absenceRequestRepository.findAll()
+                .stream()
+                .map(AbsenceRequestResponse::new)
+                .toList();
+    }
+
+    @Transactional
+    public AbsenceRequestResponse reviewRequest(
+            Long requestId,
+            ReviewAbsenceRequest request,
+            String ownerEmail) {
+
+        User owner = getActiveOwner(ownerEmail);
+
+        CustomerAbsenceRequest absenceRequest =
+                absenceRequestRepository.findById(requestId)
+                        .orElseThrow(() ->
+                                new IllegalArgumentException(
+                                        "Absence request not found"));
+
+        if (absenceRequest.getRequestStatus()
+                != CustomerAbsenceRequest.RequestStatus.PENDING) {
+            throw new IllegalArgumentException(
+                    "This absence request has already been reviewed");
+        }
+
+        if (request.getDecision() == null) {
+            throw new IllegalArgumentException("Review decision is required");
+        }
+
+        absenceRequest.setReviewedBy(owner);
+        absenceRequest.setReviewedAt(LocalDateTime.now());
+
+        if (request.getDecision()
+                == ReviewAbsenceRequest.Decision.APPROVED) {
+
+            absenceRequest.setRequestStatus(
+                    CustomerAbsenceRequest.RequestStatus.APPROVED);
+
+            absenceRequest.setDeductionStatus(
+                    CustomerAbsenceRequest.DeductionStatus.PENDING);
+
+            absenceRequest.setDeductionAmount(
+                    java.math.BigDecimal.ZERO);
+
+            absenceRequest.setDeductionReason(
+                    "Approved. Attendance verification is pending.");
+
+        } else {
+
+            absenceRequest.setRequestStatus(
+                    CustomerAbsenceRequest.RequestStatus.REJECTED);
+
+            absenceRequest.setDeductionStatus(
+                    CustomerAbsenceRequest.DeductionStatus.NOT_ELIGIBLE);
+
+            absenceRequest.setDeductionAmount(
+                    java.math.BigDecimal.ZERO);
+
+            absenceRequest.setDeductionReason(
+                    "Request rejected by Owner.");
+        }
+
+        CustomerAbsenceRequest savedRequest =
+                absenceRequestRepository.save(absenceRequest);
+
+        return new AbsenceRequestResponse(savedRequest);
+    }
+}
