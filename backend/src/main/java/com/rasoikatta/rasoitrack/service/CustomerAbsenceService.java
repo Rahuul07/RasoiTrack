@@ -1,0 +1,105 @@
+
+package com.rasoikatta.rasoitrack.service;
+
+import com.rasoikatta.rasoitrack.dto.AbsenceRequestResponse;
+import com.rasoikatta.rasoitrack.dto.CreateAbsenceRequest;
+import com.rasoikatta.rasoitrack.entity.CustomerAbsenceRequest;
+import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
+import com.rasoikatta.rasoitrack.repository.UserRepository;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+
+@Service
+public class CustomerAbsenceService {
+
+    private final CustomerAbsenceRequestRepository absenceRequestRepository;
+    private final UserRepository userRepository;
+
+    public CustomerAbsenceService(
+            CustomerAbsenceRequestRepository absenceRequestRepository,
+            UserRepository userRepository) {
+        this.absenceRequestRepository = absenceRequestRepository;
+        this.userRepository = userRepository;
+    }
+
+    @Transactional
+    public AbsenceRequestResponse createRequest(
+            CreateAbsenceRequest request,
+            String customerEmail) {
+
+        User customer = userRepository.findByEmail(customerEmail)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Customer account not found"));
+
+        if (customer.getRole() != User.Role.CUSTOMER) {
+            throw new IllegalArgumentException("Only customers can submit absence requests");
+        }
+
+        if (customer.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new IllegalArgumentException("Customer account is inactive");
+        }
+
+        LocalDate startDate = request.getStartDate();
+        LocalDate endDate = request.getEndDate();
+
+        if (startDate == null || endDate == null) {
+            throw new IllegalArgumentException("Start date and end date are required");
+        }
+
+        if (!startDate.isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException(
+                    "Absence request must be submitted at least one day in advance");
+        }
+
+        if (!endDate.equals(startDate.plusDays(2))) {
+            throw new IllegalArgumentException(
+                    "Absence request must cover exactly three consecutive days");
+        }
+
+        CustomerAbsenceRequest absenceRequest =
+                new CustomerAbsenceRequest();
+
+        absenceRequest.setCustomer(customer);
+        absenceRequest.setStartDate(startDate);
+        absenceRequest.setEndDate(endDate);
+        absenceRequest.setRequestStatus(
+                CustomerAbsenceRequest.RequestStatus.PENDING);
+        absenceRequest.setDeductionStatus(
+                CustomerAbsenceRequest.DeductionStatus.PENDING);
+
+        absenceRequest.setDeductionAmount(
+                java.math.BigDecimal.ZERO);
+
+        CustomerAbsenceRequest savedRequest =
+                absenceRequestRepository.save(absenceRequest);
+
+        return new AbsenceRequestResponse(savedRequest);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AbsenceRequestResponse> getMyRequests(String customerEmail) {
+
+        User customer = userRepository.findByEmail(customerEmail)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Customer account not found"));
+
+        if (customer.getRole() != User.Role.CUSTOMER) {
+            throw new IllegalArgumentException("Only customers can view these requests");
+        }
+
+        if (customer.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new IllegalArgumentException("Customer account is inactive");
+        }
+
+        return absenceRequestRepository
+                .findAllByCustomer_UserIdOrderByStartDateDesc(customer.getUserId())
+                .stream()
+                .map(AbsenceRequestResponse::new)
+                .toList();
+    }
+}
