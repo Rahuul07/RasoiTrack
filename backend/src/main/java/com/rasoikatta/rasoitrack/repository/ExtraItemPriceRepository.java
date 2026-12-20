@@ -34,13 +34,18 @@ public interface ExtraItemPriceRepository
             LocalDate effectiveFrom
     );
 
-    // Find the price applicable on a particular date.
+    Optional<ExtraItemPrice>
+    findFirstByItem_ItemIdOrderByEffectiveFromDesc(Long itemId);
+
     @Query("""
         SELECT price
         FROM ExtraItemPrice price
         WHERE price.item.itemId = :itemId
         AND price.effectiveFrom <= :date
-        AND (price.effectiveUntil IS NULL OR price.effectiveUntil >= :date)
+        AND (
+            price.effectiveUntil IS NULL
+            OR price.effectiveUntil >= :date
+        )
         ORDER BY price.effectiveFrom DESC
         """)
     List<ExtraItemPrice> findApplicablePrices(

@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.repository;
 
 import com.rasoikatta.rasoitrack.entity.ExtraOrder;
@@ -16,4 +15,12 @@ public interface ExtraOrderRepository
             LocalDateTime startDate,
             LocalDateTime endDate
     );
+
+    List<ExtraOrder> findAllByOrderByOrderDateDesc();
+
+    List<ExtraOrder>
+    findAllByCustomer_UserIdOrderByOrderDateDesc(Long customerId);
+
+    List<ExtraOrder>
+    findAllByExtraItem_ItemIdOrderByOrderDateDesc(Long itemId);
 }
