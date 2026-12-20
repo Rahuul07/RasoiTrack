@@ -1,8 +1,14 @@
-
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'motion/react'
-import { Eye, EyeOff, LockKeyhole, CheckCircle2 } from 'lucide-react'
+import {
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  CheckCircle2,
+} from 'lucide-react'
+
+import { resetPassword } from '../../services/passwordResetService'
 import '../../styles/ResetPassword.css'
 
 function ResetPassword() {
@@ -14,9 +20,10 @@ function ResetPassword() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
 
@@ -25,8 +32,18 @@ function ResetPassword() {
       return
     }
 
-    if (password.length < 8) {
-      setError('Password must contain at least 8 characters.')
+    const passwordRule =
+      /^[A-Z](?=.*\d)(?=.*[^A-Za-z0-9\s]).{7,}$/
+
+    if (password.length < 8 || password.length > 72) {
+      setError('Password must contain 8 to 72 characters.')
+      return
+    }
+
+    if (!passwordRule.test(password)) {
+      setError(
+        'Password must start with an uppercase letter and contain at least one number and one special character.'
+      )
       return
     }
 
@@ -35,9 +52,15 @@ function ResetPassword() {
       return
     }
 
-    // Frontend preview only.
-    // Backend API will securely update the password later.
-    setSuccess(true)
+    try {
+      setLoading(true)
+      await resetPassword(token, password)
+      setSuccess(true)
+    } catch (err) {
+      setError(err.message || 'Unable to reset password.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -63,6 +86,13 @@ function ResetPassword() {
               Rasoi Katta account.
             </p>
 
+            {!token && (
+              <p className="reset-error">
+                This reset link is missing its token.
+                Please request a new password reset link.
+              </p>
+            )}
+
             <form onSubmit={handleSubmit}>
               <label htmlFor="new-password">New Password</label>
 
@@ -75,6 +105,8 @@ function ResetPassword() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   minLength={8}
+                  maxLength={72}
+                  disabled={!token || loading}
                 />
 
                 <button
@@ -100,6 +132,8 @@ function ResetPassword() {
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
                   minLength={8}
+                  maxLength={72}
+                  disabled={!token || loading}
                 />
 
                 <button
@@ -121,7 +155,8 @@ function ResetPassword() {
               </div>
 
               <p className="reset-hint">
-                Use at least 8 characters for your password.
+                Start with an uppercase letter and include at least
+                one number and one special character.
               </p>
 
               {error && <p className="reset-error">{error}</p>}
@@ -131,11 +166,16 @@ function ResetPassword() {
                 className="reset-submit"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
+                disabled={!token || loading}
               >
-                Reset Password
+                {loading ? 'Updating...' : 'Reset Password'}
                 <span>→</span>
               </motion.button>
             </form>
+
+            <Link to="/forgot-password" className="reset-back-link">
+              Request a new reset link
+            </Link>
 
             <Link to="/login" className="reset-back-link">
               ← Back to Login
@@ -154,9 +194,8 @@ function ResetPassword() {
             <h1>Password Reset Successful!</h1>
 
             <p>
-              Your password reset form has been completed in preview mode.
-              Once backend integration is added, your new password will
-              actually be saved securely.
+              Your new password has been saved securely.
+              You can now log in using your new password.
             </p>
 
             <Link to="/login" className="reset-submit reset-login-button">

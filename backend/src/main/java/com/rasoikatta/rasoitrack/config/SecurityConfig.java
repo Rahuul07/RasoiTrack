@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.config;
 
 import java.util.Base64;
@@ -88,27 +87,24 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                // Public APIs
                 .requestMatchers(
                     "/api/users/register",
                     "/api/auth/login",
+                    "/api/auth/forgot-password",
+                    "/api/auth/reset-password",
                     "/api/health",
                     "/api/contact"
                 ).permitAll()
 
-                // Admin-only APIs
                 .requestMatchers("/api/admin/**")
                 .hasRole("ADMIN")
 
-                // Owner-only APIs
                 .requestMatchers("/api/owner/**")
                 .hasRole("OWNER")
 
-                // Customer-only APIs
                 .requestMatchers("/api/customer/**")
                 .hasRole("CUSTOMER")
 
-                // All other APIs require a valid JWT
                 .anyRequest().authenticated()
             )
 

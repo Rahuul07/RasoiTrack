@@ -1,29 +1,38 @@
-
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'motion/react'
+import { requestPasswordReset } from '../../services/passwordResetService'
 import '../../styles/ForgotPassword.css'
 
 function ForgotPassword() {
   const [email, setEmail] = useState('')
   const [submitted, setSubmitted] = useState(false)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    setError('')
 
     if (!email.trim()) {
       setError('Please enter your registered email address.')
       return
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError('Please enter a valid email address.')
       return
     }
 
-    setError('')
-    setSubmitted(true)
+    try {
+      setLoading(true)
+      await requestPasswordReset(email.trim())
+      setSubmitted(true)
+    } catch (err) {
+      setError(err.message || 'Unable to submit your request.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -34,7 +43,6 @@ function ForgotPassword() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.6 }}
       >
-        {/* ICON */}
         <motion.div
           className="forgot-icon"
           initial={{ scale: 0.7, opacity: 0 }}
@@ -59,10 +67,7 @@ function ForgotPassword() {
 
         {!submitted ? (
           <>
-            {/* HEADING */}
-            <span className="forgot-eyebrow">
-              ACCOUNT RECOVERY
-            </span>
+            <span className="forgot-eyebrow">ACCOUNT RECOVERY</span>
 
             <h1>Forgot Password?</h1>
 
@@ -72,11 +77,8 @@ function ForgotPassword() {
               to your Rasoi Katta account.
             </p>
 
-            {/* FORM */}
             <form onSubmit={handleSubmit} className="forgot-form">
-              <label htmlFor="forgot-email">
-                Email Address
-              </label>
+              <label htmlFor="forgot-email">Email Address</label>
 
               <div className="forgot-input-wrapper">
                 <svg
@@ -103,15 +105,19 @@ function ForgotPassword() {
                     setError('')
                   }}
                   autoComplete="email"
+                  required
+                  disabled={loading}
                 />
               </div>
 
-              {error && (
-                <p className="forgot-error">{error}</p>
-              )}
+              {error && <p className="forgot-error">{error}</p>}
 
-              <button type="submit" className="forgot-submit">
-                Send Reset Link
+              <button
+                type="submit"
+                className="forgot-submit"
+                disabled={loading}
+              >
+                {loading ? 'Sending...' : 'Send Reset Link'}
                 <span>→</span>
               </button>
             </form>
@@ -128,35 +134,21 @@ function ForgotPassword() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
           >
-            <span className="forgot-eyebrow">
-              REQUEST RECEIVED
-            </span>
+            <span className="forgot-eyebrow">REQUEST RECEIVED</span>
 
             <h1>Check Your Email</h1>
 
             <p>
-              Your reset request has been submitted in this
-              frontend preview.
+              If an active account exists for this email address,
+              password reset instructions have been sent.
             </p>
 
-            <p className="forgot-email-display">
-              {email}
-            </p>
+            <p className="forgot-email-display">{email}</p>
 
             <p className="forgot-note">
-              Actual password reset emails will work once
-              we connect this page to the backend.
+              The reset link is valid for 15 minutes.
+              Please also check your spam folder.
             </p>
-
-            <button
-              className="forgot-submit"
-              onClick={() => {
-                setSubmitted(false)
-                setEmail('')
-              }}
-            >
-              Try Another Email
-            </button>
 
             <div className="forgot-back">
               <Link to="/login">
@@ -166,7 +158,6 @@ function ForgotPassword() {
           </motion.div>
         )}
 
-        {/* BOTTOM BRAND */}
         <div className="forgot-footer">
           <span>♨</span>
           RASOI KATTA
