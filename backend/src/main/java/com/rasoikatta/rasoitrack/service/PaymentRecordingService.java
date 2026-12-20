@@ -8,12 +8,14 @@ import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.Payment;
 import com.rasoikatta.rasoitrack.entity.PaymentAllocation;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentAllocationRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +37,7 @@ public class PaymentRecordingService {
     private final PaymentAllocationRepository paymentAllocationRepository;
     private final BillPaymentStatusService billPaymentStatusService;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public PaymentRecordingService(
             UserRepository userRepository,
@@ -44,7 +47,8 @@ public class PaymentRecordingService {
             PaymentAllocationService paymentAllocationService,
             PaymentAllocationRepository paymentAllocationRepository,
             BillPaymentStatusService billPaymentStatusService,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher) {
 
         this.userRepository = userRepository;
         this.monthlyBillRepository = monthlyBillRepository;
@@ -54,6 +58,7 @@ public class PaymentRecordingService {
         this.paymentAllocationRepository = paymentAllocationRepository;
         this.billPaymentStatusService = billPaymentStatusService;
         this.notificationService = notificationService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -62,7 +67,6 @@ public class PaymentRecordingService {
             String ownerEmail,
             RecordPaymentRequest request) {
 
-        // 1. Validate Owner
         User owner = userRepository.findByEmail(ownerEmail)
                 .orElseThrow(() ->
                         new RuntimeException("Owner account not found."));
@@ -77,7 +81,6 @@ public class PaymentRecordingService {
                     "Your Owner account is inactive.");
         }
 
-        // 2. Validate the bill used to record this payment
         MonthlyBill bill = monthlyBillRepository.findById(billId)
                 .orElseThrow(() ->
                         new RuntimeException("Bill not found."));
@@ -96,7 +99,6 @@ public class PaymentRecordingService {
                                 new RuntimeException(
                                         "Confirmed bill version not found."));
 
-        // 3. Validate payment amount
         BigDecimal amountPaid = request.getAmountPaid();
 
         if (amountPaid == null ||
@@ -105,7 +107,6 @@ public class PaymentRecordingService {
                     "Payment amount must be greater than zero.");
         }
 
-        // 4. Validate payment method
         Payment.PaymentMethod paymentMethod;
 
         try {
@@ -116,7 +117,6 @@ public class PaymentRecordingService {
                     "Invalid payment method. Use CASH, UPI, BANK_TRANSFER or OTHER.");
         }
 
-        // 5. Create the payment record
         Payment payment = new Payment();
 
         payment.setCustomer(bill.getCustomer());
@@ -130,10 +130,8 @@ public class PaymentRecordingService {
 
         payment = paymentRepository.save(payment);
 
-        // 6. Allocate the payment automatically or manually
         paymentAllocationService.allocatePayment(payment, request);
 
-        // 7. Refresh the status of every bill receiving an allocation
         List<PaymentAllocation> allocations =
                 paymentAllocationRepository
                         .findAllByPayment_PaymentId(payment.getPaymentId());
@@ -143,7 +141,6 @@ public class PaymentRecordingService {
                     allocation.getBill().getBillId());
         }
 
-        // 8. Automatically notify the customer about the payment.
         notificationService.createNotification(
                 bill.getCustomer().getUserId(),
                 "Payment received",
@@ -156,7 +153,6 @@ public class PaymentRecordingService {
                 payment.getPaymentId()
         );
 
-        // 9. Calculate the anchor bill's current payment summary
         BigDecimal totalPaymentsReceived =
                 paymentRepository.calculateTotalPaymentsForBill(billId);
 
@@ -168,7 +164,30 @@ public class PaymentRecordingService {
             amountLeftToPay = BigDecimal.ZERO;
         }
 
-        // 10. Prepare allocation details
+        // Send payment receipt email after successful database commit.
+        eventPublisher.publishEvent(
+                new EmailRequestedEvent(
+                        bill.getCustomer().getEmail(),
+                        bill.getCustomer().getFullName(),
+                        "Payment received - RasoiTrack",
+                        "Hello " + bill.getCustomer().getFullName() + ",\n\n"
+                                + "Your payment has been recorded successfully.\n\n"
+                                + "Bill number: #" + billId + "\n"
+                                + "Payment amount: ₹" + amountPaid + "\n"
+                                + "Payment method: " + paymentMethod.name() + "\n"
+                                + "Payment reference: "
+                                + (payment.getTransactionReference() == null
+                                        ? "Not provided"
+                                        : payment.getTransactionReference())
+                                + "\n"
+                                + "Total payments received for this bill: ₹"
+                                + totalPaymentsReceived + "\n"
+                                + "Amount left to pay: ₹"
+                                + amountLeftToPay + "\n\n"
+                                + "Thank you,\nRasoi Katta Team"
+                )
+        );
+
         List<Map<String, Object>> allocationDetails = new ArrayList<>();
 
         for (PaymentAllocation allocation : allocations) {
@@ -186,7 +205,6 @@ public class PaymentRecordingService {
             allocationDetails.add(allocationData);
         }
 
-        // 11. Prepare response
         Map<String, Object> response = new LinkedHashMap<>();
 
         response.put("message", "Payment recorded successfully.");

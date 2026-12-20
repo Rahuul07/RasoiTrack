@@ -6,8 +6,10 @@ import com.rasoikatta.rasoitrack.dto.ReviewAbsenceRequest;
 import com.rasoikatta.rasoitrack.entity.CustomerAbsenceRequest;
 import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,14 +22,17 @@ public class OwnerAbsenceService {
     private final CustomerAbsenceRequestRepository absenceRequestRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OwnerAbsenceService(
             CustomerAbsenceRequestRepository absenceRequestRepository,
             UserRepository userRepository,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher) {
         this.absenceRequestRepository = absenceRequestRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
+        this.eventPublisher = eventPublisher;
     }
 
     private User getActiveOwner(String ownerEmail) {
@@ -154,6 +159,16 @@ public class OwnerAbsenceService {
                 "ABSENCE_REQUEST",
                 savedRequest.getRequestId()
         );
+
+        eventPublisher.publishEvent(new EmailRequestedEvent(
+                savedRequest.getCustomer().getEmail(),
+                savedRequest.getCustomer().getFullName(),
+                title + " - Rasoi Katta",
+                "Hello " + savedRequest.getCustomer().getFullName() + ",\n\n"
+                        + message + "\n\n"
+                        + "Request ID: " + savedRequest.getRequestId() + "\n\n"
+                        + "Regards,\nRasoi Katta"
+        ));
 
         return new AbsenceRequestResponse(savedRequest);
     }

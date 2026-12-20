@@ -92,7 +92,8 @@ public class SecurityConfig {
                 .requestMatchers(
                     "/api/users/register",
                     "/api/auth/login",
-                    "/api/health"
+                    "/api/health",
+                    "/api/contact"
                 ).permitAll()
 
                 // Admin-only APIs

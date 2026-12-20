@@ -7,11 +7,13 @@ import com.rasoikatta.rasoitrack.entity.BillVersion;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
 import com.rasoikatta.rasoitrack.entity.Refund;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentAllocationRepository;
 import com.rasoikatta.rasoitrack.repository.RefundRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +30,7 @@ public class RefundService {
     private final PaymentAllocationRepository paymentAllocationRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public RefundService(
             RefundRepository refundRepository,
@@ -35,7 +38,8 @@ public class RefundService {
             BillVersionRepository billVersionRepository,
             PaymentAllocationRepository paymentAllocationRepository,
             UserRepository userRepository,
-            NotificationService notificationService
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.refundRepository = refundRepository;
         this.monthlyBillRepository = monthlyBillRepository;
@@ -43,6 +47,7 @@ public class RefundService {
         this.paymentAllocationRepository = paymentAllocationRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -175,6 +180,17 @@ public class RefundService {
                 "REFUND",
                 refund.getRefundId()
         );
+
+        eventPublisher.publishEvent(new EmailRequestedEvent(
+                refund.getCustomer().getEmail(),
+                refund.getCustomer().getFullName(),
+                title + " - Rasoi Katta",
+                "Hello " + refund.getCustomer().getFullName() + ",\n\n"
+                        + message + "\n\n"
+                        + "Refund ID: " + refund.getRefundId() + "\n"
+                        + "Refund method: " + refund.getRefundMethod() + "\n\n"
+                        + "Regards,\nRasoi Katta"
+        ));
 
         return toResponse(savedRefund);
     }

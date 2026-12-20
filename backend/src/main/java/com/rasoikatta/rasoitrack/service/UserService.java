@@ -5,7 +5,9 @@ import com.rasoikatta.rasoitrack.dto.RegisterRequest;
 import com.rasoikatta.rasoitrack.dto.CreateOwnerRequest;
 import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,15 +20,18 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public UserService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.notificationService = notificationService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -75,6 +80,16 @@ public class UserService {
                 "USER",
                 savedCustomer.getUserId()
         );
+
+        eventPublisher.publishEvent(new EmailRequestedEvent(
+                savedCustomer.getEmail(),
+                savedCustomer.getFullName(),
+                "Welcome to RasoiTrack",
+                "Hello " + savedCustomer.getFullName() + ",\n\n"
+                        + "Your RasoiTrack customer account has been created successfully.\n"
+                        + "Please contact the mess Owner to activate your membership.\n\n"
+                        + "Regards,\nRasoi Katta"
+        ));
 
         List<User> owners = userRepository.findAllByRole(User.Role.OWNER);
 
@@ -131,7 +146,36 @@ public class UserService {
         owner.setRole(User.Role.OWNER);
         owner.setAccountStatus(User.AccountStatus.ACTIVE);
 
-        return userRepository.save(owner);
+        User savedOwner = userRepository.save(owner);
+
+        eventPublisher.publishEvent(new EmailRequestedEvent(
+                savedOwner.getEmail(),
+                savedOwner.getFullName(),
+                "Your RasoiTrack Owner account is ready",
+                "Hello " + savedOwner.getFullName() + ",\n\n"
+                        + "Your RasoiTrack Owner account has been created successfully.\n"
+                        + "You can now sign in using your registered email address and password.\n\n"
+                        + "Regards,\nRasoi Katta"
+        ));
+
+        List<User> admins = userRepository.findAllByRole(User.Role.ADMIN);
+
+        for (User admin : admins) {
+            if (admin.getAccountStatus() == User.AccountStatus.ACTIVE) {
+                eventPublisher.publishEvent(new EmailRequestedEvent(
+                        admin.getEmail(),
+                        admin.getFullName(),
+                        "New Owner account created - RasoiTrack",
+                        "Hello " + admin.getFullName() + ",\n\n"
+                                + "A new Owner account has been created.\n\n"
+                                + "Owner name: " + savedOwner.getFullName() + "\n"
+                                + "Owner email: " + savedOwner.getEmail() + "\n\n"
+                                + "Regards,\nRasoi Katta"
+                ));
+            }
+        }
+
+        return savedOwner;
     }
 
     @Transactional(readOnly = true)

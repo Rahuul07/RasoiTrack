@@ -6,8 +6,10 @@ import com.rasoikatta.rasoitrack.dto.CreateAbsenceRequest;
 import com.rasoikatta.rasoitrack.entity.CustomerAbsenceRequest;
 import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,14 +22,17 @@ public class CustomerAbsenceService {
     private final CustomerAbsenceRequestRepository absenceRequestRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public CustomerAbsenceService(
             CustomerAbsenceRequestRepository absenceRequestRepository,
             UserRepository userRepository,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher) {
         this.absenceRequestRepository = absenceRequestRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -96,6 +101,24 @@ public class CustomerAbsenceService {
                         Notification.NotificationType.ABSENCE,
                         "ABSENCE_REQUEST",
                         savedRequest.getRequestId()
+                );
+
+                // Email active Owners after the request is committed.
+                eventPublisher.publishEvent(
+                        new EmailRequestedEvent(
+                                owner.getEmail(),
+                                owner.getFullName(),
+                                "New customer absence request - RasoiTrack",
+                                "Hello " + owner.getFullName() + ",\n\n"
+                                        + customer.getFullName()
+                                        + " submitted a new absence request.\n\n"
+                                        + "Request ID: #" + savedRequest.getRequestId() + "\n"
+                                        + "Customer: " + customer.getFullName() + "\n"
+                                        + "Absence start date: " + startDate + "\n"
+                                        + "Absence end date: " + endDate + "\n\n"
+                                        + "Please log in to RasoiTrack to review this request.\n\n"
+                                        + "RasoiTrack - Rasoi Katta"
+                        )
                 );
             }
         }

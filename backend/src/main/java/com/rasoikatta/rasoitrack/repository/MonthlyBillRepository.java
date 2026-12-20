@@ -1,3 +1,4 @@
+
 package com.rasoikatta.rasoitrack.repository;
 
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
@@ -9,7 +10,6 @@ import java.util.Optional;
 
 public interface MonthlyBillRepository extends JpaRepository<MonthlyBill, Long> {
 
-    // Existing method: find a bill covering the requested date range.
     Optional<MonthlyBill>
     findFirstByCustomer_UserIdAndBillTypeAndBillingStartDateLessThanEqualAndBillingEndDateGreaterThanEqualAndBillStatusNot(
             Long customerId,
@@ -19,16 +19,22 @@ public interface MonthlyBillRepository extends JpaRepository<MonthlyBill, Long> 
             MonthlyBill.BillStatus billStatus
     );
 
-    // Get a customer's bills, newest billing period first.
     List<MonthlyBill> findAllByCustomer_UserIdOrderByBillingStartDateDesc(
             Long customerId
     );
 
-    // Prevent creating the same bill period twice.
     boolean existsByCustomer_UserIdAndBillTypeAndBillingStartDateAndBillingEndDate(
             Long customerId,
             MonthlyBill.BillType billType,
             LocalDate billingStartDate,
             LocalDate billingEndDate
+    );
+
+    List<MonthlyBill>
+    findAllByBillTypeAndBillStatusAndPaymentStatusInAndDueDate(
+            MonthlyBill.BillType billType,
+            MonthlyBill.BillStatus billStatus,
+            List<MonthlyBill.PaymentStatus> paymentStatuses,
+            LocalDate dueDate
     );
 }

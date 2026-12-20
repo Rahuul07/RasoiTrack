@@ -7,10 +7,12 @@ import com.rasoikatta.rasoitrack.entity.CustomerDiscontinuation;
 import com.rasoikatta.rasoitrack.entity.CustomerMembership;
 import com.rasoikatta.rasoitrack.entity.CustomerMembership.MembershipStatus;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.CustomerDiscontinuationRepository;
 import com.rasoikatta.rasoitrack.repository.CustomerMembershipRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,14 +30,18 @@ public class OwnerCustomerService {
     private final UserRepository userRepository;
     private final CustomerMembershipRepository membershipRepository;
     private final CustomerDiscontinuationRepository discontinuationRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OwnerCustomerService(
             UserRepository userRepository,
             CustomerMembershipRepository membershipRepository,
-            CustomerDiscontinuationRepository discontinuationRepository) {
+            CustomerDiscontinuationRepository discontinuationRepository,
+            ApplicationEventPublisher eventPublisher) {
+
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
         this.discontinuationRepository = discontinuationRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -203,6 +209,39 @@ public class OwnerCustomerService {
         CustomerMembership savedMembership =
                 membershipRepository.save(membership);
 
+        // Email confirmation to the customer.
+        eventPublisher.publishEvent(new EmailRequestedEvent(
+                customer.getEmail(),
+                customer.getFullName(),
+                "Your Rasoi Katta membership is active",
+                "Hello " + customer.getFullName() + ",\n\n"
+                        + "Your Rasoi Katta mess membership has been activated successfully.\n\n"
+                        + "Membership ID: " + savedMembership.getMembershipId() + "\n"
+                        + "Joining date: " + savedMembership.getJoiningDate() + "\n\n"
+                        + "Please contact the Owner if you have any questions.\n\n"
+                        + "Regards,\nRasoi Katta"
+        ));
+
+        // Inform all active Owners about the new membership.
+        List<User> owners = userRepository.findAllByRole(User.Role.OWNER);
+
+        for (User owner : owners) {
+            if (owner.getAccountStatus() == User.AccountStatus.ACTIVE) {
+                eventPublisher.publishEvent(new EmailRequestedEvent(
+                        owner.getEmail(),
+                        owner.getFullName(),
+                        "Customer membership activated - RasoiTrack",
+                        "Hello " + owner.getFullName() + ",\n\n"
+                                + "A customer membership has been activated.\n\n"
+                                + "Customer: " + customer.getFullName() + "\n"
+                                + "Customer email: " + customer.getEmail() + "\n"
+                                + "Membership ID: " + savedMembership.getMembershipId() + "\n"
+                                + "Joining date: " + savedMembership.getJoiningDate() + "\n\n"
+                                + "Regards,\nRasoi Katta"
+                ));
+            }
+        }
+
         Map<String, Object> response = new LinkedHashMap<>();
 
         response.put("message", "Customer membership created successfully.");
@@ -274,12 +313,10 @@ public class OwnerCustomerService {
             );
         }
 
-        // Update the existing membership.
         membership.setLeavingDate(request.getEffectiveLastDate());
         membership.setMembershipStatus(MembershipStatus.ENDED);
         membershipRepository.save(membership);
 
-        // Preserve the discontinuation history.
         CustomerDiscontinuation discontinuation =
                 new CustomerDiscontinuation();
 

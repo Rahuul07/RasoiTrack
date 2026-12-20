@@ -5,11 +5,13 @@ import com.rasoikatta.rasoitrack.entity.BillVersion;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
 import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,19 +27,22 @@ public class BillConfirmationService {
     private final UserRepository userRepository;
     private final PaymentRepository paymentRepository;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public BillConfirmationService(
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
             UserRepository userRepository,
             PaymentRepository paymentRepository,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher) {
 
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
         this.userRepository = userRepository;
         this.paymentRepository = paymentRepository;
         this.notificationService = notificationService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -70,7 +75,6 @@ public class BillConfirmationService {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "No DRAFT bill version is available for confirmation."));
 
-        // Supersede the previous confirmed version, if one exists.
         BillVersion previousConfirmedVersion = billVersionRepository
                 .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
                         billId, BillVersion.VersionStatus.CONFIRMED)
@@ -83,7 +87,6 @@ public class BillConfirmationService {
             billVersionRepository.save(previousConfirmedVersion);
         }
 
-        // Confirm the new draft version.
         draftVersion.setVersionStatus(
                 BillVersion.VersionStatus.CONFIRMED);
 
@@ -93,7 +96,6 @@ public class BillConfirmationService {
 
         bill.setBillStatus(MonthlyBill.BillStatus.CONFIRMED);
 
-        // Recalculate payment status using all payments already received.
         BigDecimal totalPayments =
                 paymentRepository.calculateTotalPaymentsForBill(billId);
 
@@ -121,23 +123,93 @@ public class BillConfirmationService {
 
         monthlyBillRepository.save(bill);
 
-        // Automatically notify the customer after bill confirmation.
+        boolean isFinalSettlement =
+                bill.getBillType() == MonthlyBill.BillType.FINAL_SETTLEMENT;
+
+        String notificationTitle = isFinalSettlement
+                ? "Your final settlement is confirmed"
+                : "Your bill is confirmed";
+
+        String notificationMessage;
+
+        if (isFinalSettlement) {
+            notificationMessage =
+                    "Your final settlement #" + bill.getBillId()
+                            + " has been confirmed. Grand total: ₹"
+                            + grandTotal
+                            + ". Amount left to pay: ₹"
+                            + amountLeft + ".";
+        } else {
+            notificationMessage =
+                    "Bill #" + bill.getBillId()
+                            + " has been confirmed. Grand total: ₹"
+                            + grandTotal
+                            + ". Payment due date: "
+                            + bill.getDueDate() + ".";
+        }
+
         notificationService.createNotification(
                 bill.getCustomer().getUserId(),
-                "Your bill is confirmed",
-                "Bill #" + bill.getBillId()
-                        + " has been confirmed. Grand total: ₹"
-                        + grandTotal
-                        + ". Payment due date: "
-                        + bill.getDueDate() + ".",
+                notificationTitle,
+                notificationMessage,
                 Notification.NotificationType.BILL,
                 "MONTHLY_BILL",
                 bill.getBillId()
         );
 
+        String emailSubject = isFinalSettlement
+                ? "Your RasoiTrack final settlement is confirmed"
+                : "Your RasoiTrack bill is confirmed";
+
+        String emailContent;
+
+        if (isFinalSettlement) {
+            emailContent =
+                    "Hello " + bill.getCustomer().getFullName() + ",\n\n"
+                            + "Your final settlement has been confirmed.\n\n"
+                            + "Settlement number: #" + bill.getBillId() + "\n"
+                            + "Settlement period: "
+                            + bill.getBillingStartDate()
+                            + " to " + bill.getBillingEndDate() + "\n"
+                            + "Grand total: ₹" + grandTotal + "\n"
+                            + "Total payments received: ₹" + totalPayments + "\n"
+                            + "Amount left to pay: ₹" + amountLeft + "\n\n"
+                            + "Please contact the Rasoi Katta Owner if you "
+                            + "have any questions about your final settlement.\n\n"
+                            + "Thank you,\nRasoi Katta Team";
+        } else {
+            emailContent =
+                    "Hello " + bill.getCustomer().getFullName() + ",\n\n"
+                            + "Your bill #" + bill.getBillId()
+                            + " has been confirmed.\n\n"
+                            + "Grand total: ₹" + grandTotal + "\n"
+                            + "Total payments received: ₹" + totalPayments + "\n"
+                            + "Amount left to pay: ₹" + amountLeft + "\n"
+                            + "Payment due date: " + bill.getDueDate() + "\n\n"
+                            + "Please contact the Rasoi Katta Owner if you "
+                            + "have any questions.\n\n"
+                            + "Thank you,\nRasoi Katta Team";
+        }
+
+        // The email is sent only after the database transaction commits.
+        eventPublisher.publishEvent(
+                new EmailRequestedEvent(
+                        bill.getCustomer().getEmail(),
+                        bill.getCustomer().getFullName(),
+                        emailSubject,
+                        emailContent
+                )
+        );
+
         Map<String, Object> response = new LinkedHashMap<>();
 
-        response.put("message", "Bill version confirmed successfully.");
+        response.put(
+                "message",
+                isFinalSettlement
+                        ? "Final settlement confirmed successfully."
+                        : "Bill version confirmed successfully."
+        );
+
         response.put("billId", bill.getBillId());
         response.put("versionId", draftVersion.getVersionId());
         response.put("versionNumber", draftVersion.getVersionNumber());

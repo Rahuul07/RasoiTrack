@@ -28,4 +28,10 @@ public interface NotificationRepository
             Long userId,
             Boolean isRead
     );
+
+    boolean existsByRecipientUser_UserIdAndRelatedEntityTypeAndRelatedEntityId(
+            Long userId,
+            String relatedEntityType,
+            Long relatedEntityId
+    );
 }
