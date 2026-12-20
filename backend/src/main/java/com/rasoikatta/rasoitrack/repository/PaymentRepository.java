@@ -9,17 +9,21 @@ import org.springframework.data.repository.query.Param;
 import java.math.BigDecimal;
 import java.util.List;
 
-public interface PaymentRepository
-        extends JpaRepository<Payment, Long> {
-
-    List<Payment> findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
-            Long billId
-    );
+public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     @Query("""
-        SELECT COALESCE(SUM(payment.amountPaid), 0)
-        FROM Payment payment
-        WHERE payment.monthlyBill.billId = :billId
+    SELECT allocation.payment
+    FROM PaymentAllocation allocation
+    WHERE allocation.bill.billId = :billId
+    ORDER BY allocation.payment.paymentDate DESC
+    """)
+List<Payment> findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
+        @Param("billId") Long billId);
+
+    @Query("""
+        SELECT COALESCE(SUM(allocation.allocatedAmount), 0)
+        FROM PaymentAllocation allocation
+        WHERE allocation.bill.billId = :billId
         """)
     BigDecimal calculateTotalPaymentsForBill(
             @Param("billId") Long billId
@@ -29,4 +33,3 @@ public interface PaymentRepository
             Long customerId
     );
 }
-    

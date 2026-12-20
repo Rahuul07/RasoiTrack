@@ -1,22 +1,25 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.RecordPaymentRequest;
 import com.rasoikatta.rasoitrack.entity.BillVersion;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
 import com.rasoikatta.rasoitrack.entity.Payment;
+import com.rasoikatta.rasoitrack.entity.PaymentAllocation;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
+import com.rasoikatta.rasoitrack.repository.PaymentAllocationRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -26,17 +29,26 @@ public class PaymentRecordingService {
     private final MonthlyBillRepository monthlyBillRepository;
     private final BillVersionRepository billVersionRepository;
     private final PaymentRepository paymentRepository;
+    private final PaymentAllocationService paymentAllocationService;
+    private final PaymentAllocationRepository paymentAllocationRepository;
+    private final BillPaymentStatusService billPaymentStatusService;
 
     public PaymentRecordingService(
             UserRepository userRepository,
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
-            PaymentRepository paymentRepository) {
+            PaymentRepository paymentRepository,
+            PaymentAllocationService paymentAllocationService,
+            PaymentAllocationRepository paymentAllocationRepository,
+            BillPaymentStatusService billPaymentStatusService) {
 
         this.userRepository = userRepository;
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
         this.paymentRepository = paymentRepository;
+        this.paymentAllocationService = paymentAllocationService;
+        this.paymentAllocationRepository = paymentAllocationRepository;
+        this.billPaymentStatusService = billPaymentStatusService;
     }
 
     @Transactional
@@ -45,78 +57,63 @@ public class PaymentRecordingService {
             String ownerEmail,
             RecordPaymentRequest request) {
 
+        // 1. Validate Owner
         User owner = userRepository.findByEmail(ownerEmail)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Owner account not found."));
+                .orElseThrow(() ->
+                        new RuntimeException("Owner account not found."));
 
-        if (!"OWNER".equals(owner.getRole().name())
-                || !"ACTIVE".equals(owner.getAccountStatus().name())) {
-            throw new IllegalArgumentException(
-                    "Only an active Owner can record payments.");
+        if (!"OWNER".equals(owner.getRole().name())) {
+            throw new RuntimeException(
+                    "Only an Owner can record payments.");
         }
 
+        if (!"ACTIVE".equals(owner.getAccountStatus().name())) {
+            throw new RuntimeException(
+                    "Your Owner account is inactive.");
+        }
+
+        // 2. Validate the bill used to record this payment
         MonthlyBill bill = monthlyBillRepository.findById(billId)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Bill not found."));
+                .orElseThrow(() ->
+                        new RuntimeException("Bill not found."));
 
-        if (bill.getBillStatus() != MonthlyBill.BillStatus.CONFIRMED) {
-            throw new IllegalArgumentException(
-                    "Payments can only be recorded for confirmed bills.");
+        if (!"CONFIRMED".equals(bill.getBillStatus().name())) {
+            throw new RuntimeException(
+                    "Payment can only be recorded against a confirmed bill.");
         }
 
-        BillVersion version = billVersionRepository
-                .findFirstByMonthlyBill_BillIdAndVersionStatus(
-                        billId, BillVersion.VersionStatus.CONFIRMED)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Confirmed bill version not found."));
+        BillVersion confirmedVersion =
+                billVersionRepository
+                        .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
+                                billId,
+                                BillVersion.VersionStatus.CONFIRMED)
+                        .orElseThrow(() ->
+                                new RuntimeException(
+                                        "Confirmed bill version not found."));
 
-        BigDecimal grandTotal = version.getGrandTotal();
-
-        if (grandTotal == null || grandTotal.compareTo(BigDecimal.ZERO) < 0) {
-            throw new IllegalArgumentException(
-                    "Invalid bill total.");
-        }
-
+        // 3. Validate payment amount
         BigDecimal amountPaid = request.getAmountPaid();
 
-        if (amountPaid == null || amountPaid.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException(
+        if (amountPaid == null ||
+                amountPaid.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new RuntimeException(
                     "Payment amount must be greater than zero.");
         }
 
-        String method = request.getPaymentMethod()
-                .trim()
-                .toUpperCase(Locale.ROOT);
-
+        // 4. Validate payment method
         Payment.PaymentMethod paymentMethod;
 
         try {
-            paymentMethod = Payment.PaymentMethod.valueOf(method);
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(
+            paymentMethod = Payment.PaymentMethod.valueOf(
+                    request.getPaymentMethod().trim().toUpperCase());
+        } catch (IllegalArgumentException exception) {
+            throw new RuntimeException(
                     "Invalid payment method. Use CASH, UPI, BANK_TRANSFER or OTHER.");
         }
 
-        BigDecimal previousPayments =
-                paymentRepository.calculateTotalPaymentsForBill(billId);
-
-        if (previousPayments == null) {
-            previousPayments = BigDecimal.ZERO;
-        }
-
-        BigDecimal amountLeft = grandTotal.subtract(previousPayments);
-
-        if (amountLeft.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException(
-                    "This bill has already been fully paid.");
-        }
-
-        if (amountPaid.compareTo(amountLeft) > 0) {
-            throw new IllegalArgumentException(
-                    "Payment cannot exceed the amount left to pay: "
-                            + amountLeft);
-        }
-
+        // 5. Create the payment record
+        // The bill in this record is the anchor bill.
+        // Actual payment distribution is stored in payment_allocations.
         Payment payment = new Payment();
 
         payment.setCustomer(bill.getCustomer());
@@ -128,32 +125,76 @@ public class PaymentRecordingService {
         payment.setPaymentDate(LocalDateTime.now());
         payment.setReceivedBy(owner);
 
-        paymentRepository.save(payment);
+        payment = paymentRepository.save(payment);
 
-        BigDecimal totalPayments = previousPayments.add(amountPaid);
-        BigDecimal remainingAmount = grandTotal.subtract(totalPayments);
+        // 6. Allocate the payment automatically or manually
+        paymentAllocationService.allocatePayment(payment, request);
 
-        if (remainingAmount.compareTo(BigDecimal.ZERO) == 0) {
-            bill.setPaymentStatus(MonthlyBill.PaymentStatus.PAID);
-        } else {
-            bill.setPaymentStatus(MonthlyBill.PaymentStatus.PARTIAL);
+        // 7. Refresh the status of every bill receiving an allocation
+        List<PaymentAllocation> allocations =
+                paymentAllocationRepository
+                        .findAllByPayment_PaymentId(payment.getPaymentId());
+
+        for (PaymentAllocation allocation : allocations) {
+            billPaymentStatusService.refreshPaymentStatus(
+                    allocation.getBill().getBillId());
         }
 
-        monthlyBillRepository.save(bill);
+        // 8. Calculate the anchor bill's current payment summary
+        BigDecimal totalPaymentsReceived =
+                paymentRepository.calculateTotalPaymentsForBill(billId);
 
+        BigDecimal amountLeftToPay =
+                confirmedVersion.getGrandTotal()
+                        .subtract(totalPaymentsReceived);
+
+        if (amountLeftToPay.compareTo(BigDecimal.ZERO) < 0) {
+            amountLeftToPay = BigDecimal.ZERO;
+        }
+
+        // 9. Prepare allocation details
+        List<Map<String, Object>> allocationDetails = new ArrayList<>();
+
+        for (PaymentAllocation allocation : allocations) {
+            Map<String, Object> allocationData =
+                    new LinkedHashMap<>();
+
+            allocationData.put(
+                    "billId",
+                    allocation.getBill().getBillId());
+
+            allocationData.put(
+                    "allocatedAmount",
+                    allocation.getAllocatedAmount());
+
+            allocationDetails.add(allocationData);
+        }
+
+        // 10. Prepare response
         Map<String, Object> response = new LinkedHashMap<>();
+
         response.put("message", "Payment recorded successfully.");
         response.put("paymentId", payment.getPaymentId());
         response.put("billId", billId);
         response.put("customerId", bill.getCustomer().getUserId());
         response.put("amountPaid", amountPaid);
-        response.put("paymentMethod", paymentMethod.name());
-        response.put("transactionReference",
+        response.put("paymentMethod", paymentMethod);
+        response.put(
+                "transactionReference",
                 payment.getTransactionReference());
         response.put("paymentDate", payment.getPaymentDate());
-        response.put("totalPaymentsReceived", totalPayments);
-        response.put("amountLeftToPay", remainingAmount);
-        response.put("paymentStatus", bill.getPaymentStatus().name());
+        response.put("allocationMode",
+                request.getAllocationMode() == null
+                        ? "AUTO"
+                        : request.getAllocationMode().toUpperCase());
+        response.put("allocations", allocationDetails);
+        response.put(
+                "totalPaymentsReceived",
+                totalPaymentsReceived);
+        response.put("amountLeftToPay", amountLeftToPay);
+        response.put(
+                "paymentStatus",
+                bill.getPaymentStatus().name());
 
         return response;
     }

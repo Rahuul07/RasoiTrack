@@ -6,11 +6,13 @@ import com.rasoikatta.rasoitrack.entity.MonthlyBill;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
+import com.rasoikatta.rasoitrack.repository.PaymentRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -20,22 +22,28 @@ public class BillConfirmationService {
     private final MonthlyBillRepository monthlyBillRepository;
     private final BillVersionRepository billVersionRepository;
     private final UserRepository userRepository;
+    private final PaymentRepository paymentRepository;
 
     public BillConfirmationService(
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            PaymentRepository paymentRepository) {
+
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
         this.userRepository = userRepository;
+        this.paymentRepository = paymentRepository;
     }
 
     @Transactional
-    public Map<String, Object> confirmBill(Long billId, String ownerEmail) {
+    public Map<String, Object> confirmBill(
+            Long billId,
+            String ownerEmail) {
 
         User owner = userRepository.findByEmail(ownerEmail)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Owner account not found."));
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Owner account not found."));
 
         if (owner.getRole() != User.Role.OWNER
                 || owner.getAccountStatus() != User.AccountStatus.ACTIVE) {
@@ -44,33 +52,34 @@ public class BillConfirmationService {
         }
 
         MonthlyBill bill = monthlyBillRepository.findById(billId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Bill not found."));
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Bill not found."));
 
-        if (bill.getBillStatus() != MonthlyBill.BillStatus.DRAFT) {
+        if (bill.getBillStatus() == MonthlyBill.BillStatus.VOID) {
             throw new IllegalArgumentException(
-                    "Only a DRAFT bill can be confirmed.");
+                    "A void bill cannot be confirmed.");
         }
 
         BillVersion draftVersion = billVersionRepository
                 .findFirstByMonthlyBill_BillIdAndVersionStatus(
                         billId, BillVersion.VersionStatus.DRAFT)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "No DRAFT version found for this bill."));
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "No DRAFT bill version is available for confirmation."));
 
-        BillVersion previousConfirmed = billVersionRepository
-                .findFirstByMonthlyBill_BillIdAndVersionStatus(
+        // Supersede the previous confirmed version, if one exists.
+        BillVersion previousConfirmedVersion = billVersionRepository
+                .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
                         billId, BillVersion.VersionStatus.CONFIRMED)
                 .orElse(null);
 
-        if (previousConfirmed != null) {
-            previousConfirmed.setVersionStatus(
+        if (previousConfirmedVersion != null) {
+            previousConfirmedVersion.setVersionStatus(
                     BillVersion.VersionStatus.SUPERSEDED);
 
-            billVersionRepository.saveAndFlush(previousConfirmed);
+            billVersionRepository.save(previousConfirmedVersion);
         }
 
+        // Confirm the new draft version.
         draftVersion.setVersionStatus(
                 BillVersion.VersionStatus.CONFIRMED);
 
@@ -80,15 +89,50 @@ public class BillConfirmationService {
 
         bill.setBillStatus(MonthlyBill.BillStatus.CONFIRMED);
 
+        // Recalculate payment status using all payments already received.
+        BigDecimal totalPayments =
+                paymentRepository.calculateTotalPaymentsForBill(billId);
+
+        if (totalPayments == null) {
+            totalPayments = BigDecimal.ZERO;
+        }
+
+        BigDecimal grandTotal = draftVersion.getGrandTotal();
+
+        if (grandTotal == null) {
+            throw new IllegalArgumentException(
+                    "Confirmed bill version has no grand total.");
+        }
+
+        BigDecimal amountLeft = grandTotal.subtract(totalPayments);
+
+        if (totalPayments.compareTo(BigDecimal.ZERO) <= 0) {
+            bill.setPaymentStatus(MonthlyBill.PaymentStatus.PENDING);
+        } else if (amountLeft.compareTo(BigDecimal.ZERO) <= 0) {
+            bill.setPaymentStatus(MonthlyBill.PaymentStatus.PAID);
+            amountLeft = BigDecimal.ZERO;
+        } else {
+            bill.setPaymentStatus(MonthlyBill.PaymentStatus.PARTIAL);
+        }
+
         monthlyBillRepository.save(bill);
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("message", "Monthly bill confirmed successfully.");
+
+        response.put("message", "Bill version confirmed successfully.");
         response.put("billId", bill.getBillId());
         response.put("versionId", draftVersion.getVersionId());
         response.put("versionNumber", draftVersion.getVersionNumber());
-        response.put("billStatus", bill.getBillStatus());
-        response.put("versionStatus", draftVersion.getVersionStatus());
+        response.put("versionStatus", draftVersion.getVersionStatus().name());
+        response.put("billStatus", bill.getBillStatus().name());
+        response.put("totalBeforeDeductions",
+                draftVersion.getTotalBeforeDeductions());
+        response.put("totalDeductions",
+                draftVersion.getTotalDeductions());
+        response.put("grandTotal", grandTotal);
+        response.put("totalPaymentsReceived", totalPayments);
+        response.put("amountLeftToPay", amountLeft);
+        response.put("paymentStatus", bill.getPaymentStatus().name());
         response.put("confirmedBy", owner.getFullName());
 
         return response;

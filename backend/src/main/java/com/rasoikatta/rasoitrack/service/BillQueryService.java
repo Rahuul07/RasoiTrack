@@ -43,7 +43,7 @@ public class BillQueryService {
     // OWNER: View all bills.
     public List<Map<String, Object>> getAllBillsForOwner(String ownerEmail) {
 
-        User owner = getActiveUser(ownerEmail, User.Role.OWNER);
+        getActiveUser(ownerEmail, User.Role.OWNER);
 
         List<MonthlyBill> bills = monthlyBillRepository.findAll();
 
@@ -57,7 +57,7 @@ public class BillQueryService {
         List<Map<String, Object>> responses = new ArrayList<>();
 
         for (MonthlyBill bill : bills) {
-            responses.add(buildBillDetails(bill));
+            responses.add(buildBillDetails(bill, false));
         }
 
         return responses;
@@ -71,7 +71,7 @@ public class BillQueryService {
 
         MonthlyBill bill = findBill(billId);
 
-        return buildBillDetails(bill);
+        return buildBillDetails(bill, false);
     }
 
     // CUSTOMER: View only their own bills.
@@ -89,7 +89,9 @@ public class BillQueryService {
         List<Map<String, Object>> responses = new ArrayList<>();
 
         for (MonthlyBill bill : bills) {
-            responses.add(buildBillDetails(bill));
+            if (bill.getBillStatus() == MonthlyBill.BillStatus.CONFIRMED) {
+                responses.add(buildBillDetails(bill, true));
+            }
         }
 
         return responses;
@@ -109,7 +111,12 @@ public class BillQueryService {
                     "You are not allowed to view this bill.");
         }
 
-        return buildBillDetails(bill);
+        if (bill.getBillStatus() != MonthlyBill.BillStatus.CONFIRMED) {
+            throw new IllegalArgumentException(
+                    "This bill is not available for customer viewing.");
+        }
+
+        return buildBillDetails(bill, true);
     }
 
     private User getActiveUser(String email, User.Role requiredRole) {
@@ -143,14 +150,27 @@ public class BillQueryService {
                         new IllegalArgumentException("Bill not found."));
     }
 
-    private Map<String, Object> buildBillDetails(MonthlyBill bill) {
+    private Map<String, Object> buildBillDetails(
+            MonthlyBill bill, boolean customerView) {
 
-        BillVersion version = billVersionRepository
-                .findFirstByMonthlyBill_BillIdOrderByVersionNumberDesc(
-                        bill.getBillId())
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Bill version not found."));
+        BillVersion version;
+
+        if (customerView) {
+            version = billVersionRepository
+                    .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
+                            bill.getBillId(),
+                            BillVersion.VersionStatus.CONFIRMED)
+                    .orElseThrow(() ->
+                            new IllegalArgumentException(
+                                    "Confirmed bill version not found."));
+        } else {
+            version = billVersionRepository
+                    .findFirstByMonthlyBill_BillIdOrderByVersionNumberDesc(
+                            bill.getBillId())
+                    .orElseThrow(() ->
+                            new IllegalArgumentException(
+                                    "Bill version not found."));
+        }
 
         List<BillItem> billItems =
                 billItemRepository
@@ -219,7 +239,6 @@ public class BillQueryService {
         result.put("bill", billResponse);
         result.put("versionStatus", version.getVersionStatus().name());
 
-        // Include individual payment records.
         List<Payment> payments =
                 paymentRepository
                         .findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
