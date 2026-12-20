@@ -27,10 +27,31 @@ public class NotificationService {
         this.userRepository = userRepository;
     }
 
+    // Existing manual notification method remains available.
     @Transactional
     public NotificationResponse createNotification(
             Long recipientUserId,
             CreateNotificationRequest request
+    ) {
+        return createNotification(
+                recipientUserId,
+                request.getTitle(),
+                request.getMessage(),
+                request.getNotificationType(),
+                request.getRelatedEntityType(),
+                request.getRelatedEntityId()
+        );
+    }
+
+    // Reusable method for automatic notifications from other services.
+    @Transactional
+    public NotificationResponse createNotification(
+            Long recipientUserId,
+            String title,
+            String message,
+            Notification.NotificationType notificationType,
+            String relatedEntityType,
+            Long relatedEntityId
     ) {
         User recipient = userRepository.findById(recipientUserId)
                 .orElseThrow(() ->
@@ -39,11 +60,11 @@ public class NotificationService {
 
         Notification notification = new Notification();
         notification.setRecipientUser(recipient);
-        notification.setTitle(request.getTitle().trim());
-        notification.setMessage(request.getMessage().trim());
-        notification.setNotificationType(request.getNotificationType());
-        notification.setRelatedEntityType(request.getRelatedEntityType());
-        notification.setRelatedEntityId(request.getRelatedEntityId());
+        notification.setTitle(title.trim());
+        notification.setMessage(message.trim());
+        notification.setNotificationType(notificationType);
+        notification.setRelatedEntityType(relatedEntityType);
+        notification.setRelatedEntityId(relatedEntityId);
         notification.setIsRead(false);
 
         return NotificationResponse.fromEntity(

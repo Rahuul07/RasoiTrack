@@ -3,6 +3,7 @@ package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.entity.BillVersion;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
+import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
@@ -23,17 +24,20 @@ public class BillConfirmationService {
     private final BillVersionRepository billVersionRepository;
     private final UserRepository userRepository;
     private final PaymentRepository paymentRepository;
+    private final NotificationService notificationService;
 
     public BillConfirmationService(
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
             UserRepository userRepository,
-            PaymentRepository paymentRepository) {
+            PaymentRepository paymentRepository,
+            NotificationService notificationService) {
 
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
         this.userRepository = userRepository;
         this.paymentRepository = paymentRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -116,6 +120,20 @@ public class BillConfirmationService {
         }
 
         monthlyBillRepository.save(bill);
+
+        // Automatically notify the customer after bill confirmation.
+        notificationService.createNotification(
+                bill.getCustomer().getUserId(),
+                "Your bill is confirmed",
+                "Bill #" + bill.getBillId()
+                        + " has been confirmed. Grand total: ₹"
+                        + grandTotal
+                        + ". Payment due date: "
+                        + bill.getDueDate() + ".",
+                Notification.NotificationType.BILL,
+                "MONTHLY_BILL",
+                bill.getBillId()
+        );
 
         Map<String, Object> response = new LinkedHashMap<>();
 

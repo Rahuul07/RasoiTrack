@@ -1,8 +1,10 @@
+
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.RecordPaymentRequest;
 import com.rasoikatta.rasoitrack.entity.BillVersion;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
+import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.Payment;
 import com.rasoikatta.rasoitrack.entity.PaymentAllocation;
 import com.rasoikatta.rasoitrack.entity.User;
@@ -32,6 +34,7 @@ public class PaymentRecordingService {
     private final PaymentAllocationService paymentAllocationService;
     private final PaymentAllocationRepository paymentAllocationRepository;
     private final BillPaymentStatusService billPaymentStatusService;
+    private final NotificationService notificationService;
 
     public PaymentRecordingService(
             UserRepository userRepository,
@@ -40,7 +43,8 @@ public class PaymentRecordingService {
             PaymentRepository paymentRepository,
             PaymentAllocationService paymentAllocationService,
             PaymentAllocationRepository paymentAllocationRepository,
-            BillPaymentStatusService billPaymentStatusService) {
+            BillPaymentStatusService billPaymentStatusService,
+            NotificationService notificationService) {
 
         this.userRepository = userRepository;
         this.monthlyBillRepository = monthlyBillRepository;
@@ -49,6 +53,7 @@ public class PaymentRecordingService {
         this.paymentAllocationService = paymentAllocationService;
         this.paymentAllocationRepository = paymentAllocationRepository;
         this.billPaymentStatusService = billPaymentStatusService;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -112,8 +117,6 @@ public class PaymentRecordingService {
         }
 
         // 5. Create the payment record
-        // The bill in this record is the anchor bill.
-        // Actual payment distribution is stored in payment_allocations.
         Payment payment = new Payment();
 
         payment.setCustomer(bill.getCustomer());
@@ -140,7 +143,20 @@ public class PaymentRecordingService {
                     allocation.getBill().getBillId());
         }
 
-        // 8. Calculate the anchor bill's current payment summary
+        // 8. Automatically notify the customer about the payment.
+        notificationService.createNotification(
+                bill.getCustomer().getUserId(),
+                "Payment received",
+                "Your payment of ₹" + amountPaid
+                        + " via " + paymentMethod.name()
+                        + " has been recorded successfully for Bill #"
+                        + billId + ".",
+                Notification.NotificationType.PAYMENT,
+                "PAYMENT",
+                payment.getPaymentId()
+        );
+
+        // 9. Calculate the anchor bill's current payment summary
         BigDecimal totalPaymentsReceived =
                 paymentRepository.calculateTotalPaymentsForBill(billId);
 
@@ -152,7 +168,7 @@ public class PaymentRecordingService {
             amountLeftToPay = BigDecimal.ZERO;
         }
 
-        // 9. Prepare allocation details
+        // 10. Prepare allocation details
         List<Map<String, Object>> allocationDetails = new ArrayList<>();
 
         for (PaymentAllocation allocation : allocations) {
@@ -170,7 +186,7 @@ public class PaymentRecordingService {
             allocationDetails.add(allocationData);
         }
 
-        // 10. Prepare response
+        // 11. Prepare response
         Map<String, Object> response = new LinkedHashMap<>();
 
         response.put("message", "Payment recorded successfully.");

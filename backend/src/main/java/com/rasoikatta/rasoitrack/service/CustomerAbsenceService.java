@@ -4,10 +4,10 @@ package com.rasoikatta.rasoitrack.service;
 import com.rasoikatta.rasoitrack.dto.AbsenceRequestResponse;
 import com.rasoikatta.rasoitrack.dto.CreateAbsenceRequest;
 import com.rasoikatta.rasoitrack.entity.CustomerAbsenceRequest;
+import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,12 +19,15 @@ public class CustomerAbsenceService {
 
     private final CustomerAbsenceRequestRepository absenceRequestRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     public CustomerAbsenceService(
             CustomerAbsenceRequestRepository absenceRequestRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            NotificationService notificationService) {
         this.absenceRequestRepository = absenceRequestRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -71,12 +74,31 @@ public class CustomerAbsenceService {
                 CustomerAbsenceRequest.RequestStatus.PENDING);
         absenceRequest.setDeductionStatus(
                 CustomerAbsenceRequest.DeductionStatus.PENDING);
-
         absenceRequest.setDeductionAmount(
                 java.math.BigDecimal.ZERO);
 
         CustomerAbsenceRequest savedRequest =
                 absenceRequestRepository.save(absenceRequest);
+
+        String title = "New absence request";
+        String message = customer.getFullName()
+                + " submitted an absence request from "
+                + startDate + " to " + endDate + ".";
+
+        List<User> owners = userRepository.findAllByRole(User.Role.OWNER);
+
+        for (User owner : owners) {
+            if (owner.getAccountStatus() == User.AccountStatus.ACTIVE) {
+                notificationService.createNotification(
+                        owner.getUserId(),
+                        title,
+                        message,
+                        Notification.NotificationType.ABSENCE,
+                        "ABSENCE_REQUEST",
+                        savedRequest.getRequestId()
+                );
+            }
+        }
 
         return new AbsenceRequestResponse(savedRequest);
     }

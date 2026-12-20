@@ -4,10 +4,10 @@ package com.rasoikatta.rasoitrack.service;
 import com.rasoikatta.rasoitrack.dto.AbsenceRequestResponse;
 import com.rasoikatta.rasoitrack.dto.ReviewAbsenceRequest;
 import com.rasoikatta.rasoitrack.entity.CustomerAbsenceRequest;
+import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,12 +19,15 @@ public class OwnerAbsenceService {
 
     private final CustomerAbsenceRequestRepository absenceRequestRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     public OwnerAbsenceService(
             CustomerAbsenceRequestRepository absenceRequestRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            NotificationService notificationService) {
         this.absenceRequestRepository = absenceRequestRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     private User getActiveOwner(String ownerEmail) {
@@ -95,6 +98,9 @@ public class OwnerAbsenceService {
         absenceRequest.setReviewedBy(owner);
         absenceRequest.setReviewedAt(LocalDateTime.now());
 
+        String title;
+        String message;
+
         if (request.getDecision()
                 == ReviewAbsenceRequest.Decision.APPROVED) {
 
@@ -110,6 +116,12 @@ public class OwnerAbsenceService {
             absenceRequest.setDeductionReason(
                     "Approved. Attendance verification is pending.");
 
+            title = "Absence request approved";
+            message = "Your absence request from "
+                    + absenceRequest.getStartDate()
+                    + " to " + absenceRequest.getEndDate()
+                    + " has been approved. Attendance verification is still pending.";
+
         } else {
 
             absenceRequest.setRequestStatus(
@@ -123,10 +135,25 @@ public class OwnerAbsenceService {
 
             absenceRequest.setDeductionReason(
                     "Request rejected by Owner.");
+
+            title = "Absence request rejected";
+            message = "Your absence request from "
+                    + absenceRequest.getStartDate()
+                    + " to " + absenceRequest.getEndDate()
+                    + " has been rejected.";
         }
 
         CustomerAbsenceRequest savedRequest =
                 absenceRequestRepository.save(absenceRequest);
+
+        notificationService.createNotification(
+                savedRequest.getCustomer().getUserId(),
+                title,
+                message,
+                Notification.NotificationType.ABSENCE,
+                "ABSENCE_REQUEST",
+                savedRequest.getRequestId()
+        );
 
         return new AbsenceRequestResponse(savedRequest);
     }

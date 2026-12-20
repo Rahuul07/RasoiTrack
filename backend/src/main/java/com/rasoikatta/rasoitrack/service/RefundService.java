@@ -12,7 +12,6 @@ import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentAllocationRepository;
 import com.rasoikatta.rasoitrack.repository.RefundRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,19 +27,22 @@ public class RefundService {
     private final BillVersionRepository billVersionRepository;
     private final PaymentAllocationRepository paymentAllocationRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     public RefundService(
             RefundRepository refundRepository,
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
             PaymentAllocationRepository paymentAllocationRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            NotificationService notificationService
     ) {
         this.refundRepository = refundRepository;
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
         this.paymentAllocationRepository = paymentAllocationRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -70,11 +72,11 @@ public class RefundService {
                         "Confirmed bill version not found."
                 ));
 
-        BigDecimal totalPayments = paymentAllocationRepository
-                .calculateTotalAllocatedForBill(billId);
+        BigDecimal totalPayments =
+                paymentAllocationRepository.calculateTotalAllocatedForBill(billId);
 
-        BigDecimal totalRefundedOrReserved = refundRepository
-                .calculateReservedRefundAmount(
+        BigDecimal totalRefundedOrReserved =
+                refundRepository.calculateReservedRefundAmount(
                         billId,
                         List.of(
                                 Refund.RefundStatus.PENDING,
@@ -151,7 +153,30 @@ public class RefundService {
         refund.setProcessedBy(owner);
         refund.setRefundDate(LocalDateTime.now());
 
-        return toResponse(refundRepository.save(refund));
+        Refund savedRefund = refundRepository.save(refund);
+
+        String title = newStatus == Refund.RefundStatus.COMPLETED
+                ? "Refund completed"
+                : "Refund cancelled";
+
+        String message = newStatus == Refund.RefundStatus.COMPLETED
+                ? "Your refund of ₹" + refund.getRefundAmount()
+                    + " for Bill #" + refund.getBill().getBillId()
+                    + " has been completed."
+                : "Your refund request of ₹" + refund.getRefundAmount()
+                    + " for Bill #" + refund.getBill().getBillId()
+                    + " has been cancelled.";
+
+        notificationService.createNotification(
+                refund.getCustomer().getUserId(),
+                title,
+                message,
+                com.rasoikatta.rasoitrack.entity.Notification.NotificationType.REFUND,
+                "REFUND",
+                refund.getRefundId()
+        );
+
+        return toResponse(savedRefund);
     }
 
     @Transactional(readOnly = true)
@@ -193,4 +218,3 @@ public class RefundService {
         return response;
     }
 }
-    

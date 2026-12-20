@@ -8,7 +8,6 @@ import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.AttendanceChangeHistoryRepository;
 import com.rasoikatta.rasoitrack.repository.MealAttendanceRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,15 +20,18 @@ public class OwnerAttendanceService {
     private final MealAttendanceRepository attendanceRepository;
     private final AttendanceChangeHistoryRepository historyRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     public OwnerAttendanceService(
             MealAttendanceRepository attendanceRepository,
             AttendanceChangeHistoryRepository historyRepository,
-            UserRepository userRepository) {
-
+            UserRepository userRepository,
+            NotificationService notificationService
+    ) {
         this.attendanceRepository = attendanceRepository;
         this.historyRepository = historyRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     private User getActiveOwner(String ownerEmail) {
@@ -95,7 +97,21 @@ public class OwnerAttendanceService {
         attendance.setMarkedBy(owner);
         attendance.setRemarks(request.getRemarks());
 
-        return attendanceRepository.save(attendance);
+        MealAttendance savedAttendance = attendanceRepository.save(attendance);
+
+        notificationService.createNotification(
+                customer.getUserId(),
+                "Attendance updated",
+                "Your " + attendance.getMealType()
+                        + " attendance for " + attendance.getAttendanceDate()
+                        + " has been marked as "
+                        + attendance.getAttendanceStatus() + ".",
+                com.rasoikatta.rasoitrack.entity.Notification.NotificationType.ATTENDANCE,
+                "MEAL_ATTENDANCE",
+                attendance.getAttendanceId()
+        );
+
+        return savedAttendance;
     }
 
     @Transactional
@@ -146,7 +162,22 @@ public class OwnerAttendanceService {
 
         attendance.setAttendanceStatus(newStatus);
 
-        return attendanceRepository.save(attendance);
+        MealAttendance savedAttendance = attendanceRepository.save(attendance);
+
+        notificationService.createNotification(
+                attendance.getCustomer().getUserId(),
+                "Attendance corrected",
+                "Your " + attendance.getMealType()
+                        + " attendance for " + attendance.getAttendanceDate()
+                        + " was changed from " + oldStatus
+                        + " to " + newStatus
+                        + ". Reason: " + reason.trim(),
+                com.rasoikatta.rasoitrack.entity.Notification.NotificationType.ATTENDANCE,
+                "MEAL_ATTENDANCE",
+                attendance.getAttendanceId()
+        );
+
+        return savedAttendance;
     }
 
     @Transactional(readOnly = true)
