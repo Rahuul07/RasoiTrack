@@ -7,6 +7,7 @@ import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
+
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -162,6 +163,21 @@ public class UserService {
 
         for (User admin : admins) {
             if (admin.getAccountStatus() == User.AccountStatus.ACTIVE) {
+
+                // New: Notify the Admin inside RasoiTrack.
+                notificationService.createNotification(
+                        admin.getUserId(),
+                        "New Owner account created",
+                        "A new Owner account has been created. Owner name: "
+                                + savedOwner.getFullName()
+                                + ". Owner email: "
+                                + savedOwner.getEmail(),
+                        Notification.NotificationType.SYSTEM,
+                        "USER",
+                        savedOwner.getUserId()
+                );
+
+                // Existing Admin email notification is preserved.
                 eventPublisher.publishEvent(new EmailRequestedEvent(
                         admin.getEmail(),
                         admin.getFullName(),
