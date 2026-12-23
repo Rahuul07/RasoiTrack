@@ -35,4 +35,10 @@ public interface MealAttendanceRepository
     findAllByAttendanceDateOrderByCustomer_UserIdAscMealTypeAsc(
             LocalDate attendanceDate
     );
+
+    List<MealAttendance>
+    findAllByAttendanceDateBetweenOrderByAttendanceDateAscCustomer_UserIdAscMealTypeAsc(
+            LocalDate startDate,
+            LocalDate endDate
+    );
 }

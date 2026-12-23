@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
@@ -17,8 +18,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     WHERE allocation.bill.billId = :billId
     ORDER BY allocation.payment.paymentDate DESC
     """)
-List<Payment> findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
-        @Param("billId") Long billId);
+    List<Payment> findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
+            @Param("billId") Long billId);
 
     @Query("""
         SELECT COALESCE(SUM(allocation.allocatedAmount), 0)
@@ -31,5 +32,10 @@ List<Payment> findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
 
     List<Payment> findAllByCustomer_UserIdOrderByPaymentDateDesc(
             Long customerId
+    );
+
+    List<Payment> findAllByPaymentDateBetweenOrderByPaymentDateAsc(
+            LocalDateTime startDate,
+            LocalDateTime endDate
     );
 }
