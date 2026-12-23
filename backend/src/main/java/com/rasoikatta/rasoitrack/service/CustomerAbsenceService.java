@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.AbsenceRequestResponse;
@@ -8,6 +7,7 @@ import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
+import com.rasoikatta.rasoitrack.repository.CustomerMembershipRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -21,16 +21,19 @@ public class CustomerAbsenceService {
 
     private final CustomerAbsenceRequestRepository absenceRequestRepository;
     private final UserRepository userRepository;
+    private final CustomerMembershipRepository membershipRepository;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
 
     public CustomerAbsenceService(
             CustomerAbsenceRequestRepository absenceRequestRepository,
             UserRepository userRepository,
+            CustomerMembershipRepository membershipRepository,
             NotificationService notificationService,
             ApplicationEventPublisher eventPublisher) {
         this.absenceRequestRepository = absenceRequestRepository;
         this.userRepository = userRepository;
+        this.membershipRepository = membershipRepository;
         this.notificationService = notificationService;
         this.eventPublisher = eventPublisher;
     }
@@ -67,6 +70,21 @@ public class CustomerAbsenceService {
         if (!endDate.equals(startDate.plusDays(2))) {
             throw new IllegalArgumentException(
                     "Absence request must cover exactly three consecutive days");
+        }
+
+        // Verify that one membership covers the complete absence period.
+        boolean membershipCoversPeriod = membershipRepository
+                .findAllByCustomer_UserIdOrderByJoiningDateDesc(customer.getUserId())
+                .stream()
+                .anyMatch(membership ->
+                        !membership.getJoiningDate().isAfter(startDate)
+                                && (membership.getLeavingDate() == null
+                                || !membership.getLeavingDate().isBefore(endDate))
+                );
+
+        if (!membershipCoversPeriod) {
+            throw new IllegalArgumentException(
+                    "You can submit an absence request only for dates covered by your mess membership.");
         }
 
         CustomerAbsenceRequest absenceRequest =

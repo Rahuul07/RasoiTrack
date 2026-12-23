@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.AbsenceRequestResponse;
@@ -8,6 +7,7 @@ import com.rasoikatta.rasoitrack.entity.Notification;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
 import com.rasoikatta.rasoitrack.repository.CustomerAbsenceRequestRepository;
+import com.rasoikatta.rasoitrack.repository.CustomerMembershipRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -21,16 +21,19 @@ public class OwnerAbsenceService {
 
     private final CustomerAbsenceRequestRepository absenceRequestRepository;
     private final UserRepository userRepository;
+    private final CustomerMembershipRepository membershipRepository;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
 
     public OwnerAbsenceService(
             CustomerAbsenceRequestRepository absenceRequestRepository,
             UserRepository userRepository,
+            CustomerMembershipRepository membershipRepository,
             NotificationService notificationService,
             ApplicationEventPublisher eventPublisher) {
         this.absenceRequestRepository = absenceRequestRepository;
         this.userRepository = userRepository;
+        this.membershipRepository = membershipRepository;
         this.notificationService = notificationService;
         this.eventPublisher = eventPublisher;
     }
@@ -98,6 +101,26 @@ public class OwnerAbsenceService {
 
         if (request.getDecision() == null) {
             throw new IllegalArgumentException("Review decision is required");
+        }
+
+        // Verify membership before allowing approval.
+        if (request.getDecision() == ReviewAbsenceRequest.Decision.APPROVED) {
+
+            Long customerId = absenceRequest.getCustomer().getUserId();
+
+            boolean membershipCoversPeriod = membershipRepository
+                    .findAllByCustomer_UserIdOrderByJoiningDateDesc(customerId)
+                    .stream()
+                    .anyMatch(membership ->
+                            !membership.getJoiningDate().isAfter(absenceRequest.getStartDate())
+                                    && (membership.getLeavingDate() == null
+                                    || !membership.getLeavingDate().isBefore(absenceRequest.getEndDate()))
+                    );
+
+            if (!membershipCoversPeriod) {
+                throw new IllegalArgumentException(
+                        "This absence request cannot be approved because the requested dates are outside the customer's mess membership.");
+            }
         }
 
         absenceRequest.setReviewedBy(owner);

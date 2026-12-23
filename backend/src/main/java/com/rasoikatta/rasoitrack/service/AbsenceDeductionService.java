@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.AbsenceDeductionEvaluationResponse;
@@ -17,7 +16,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 
-
 @Service
 public class AbsenceDeductionService {
 
@@ -30,6 +28,7 @@ public class AbsenceDeductionService {
     private final BillVersionRepository billVersionRepository;
     private final BillItemRepository billItemRepository;
     private final UserRepository userRepository;
+    private final CustomerMembershipRepository membershipRepository;
 
     public AbsenceDeductionService(
             CustomerAbsenceRequestRepository absenceRepository,
@@ -37,7 +36,8 @@ public class AbsenceDeductionService {
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
             BillItemRepository billItemRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            CustomerMembershipRepository membershipRepository
     ) {
         this.absenceRepository = absenceRepository;
         this.attendanceRepository = attendanceRepository;
@@ -45,6 +45,7 @@ public class AbsenceDeductionService {
         this.billVersionRepository = billVersionRepository;
         this.billItemRepository = billItemRepository;
         this.userRepository = userRepository;
+        this.membershipRepository = membershipRepository;
     }
 
     @Transactional
@@ -83,6 +84,32 @@ public class AbsenceDeductionService {
         }
 
         Long customerId = request.getCustomer().getUserId();
+
+        // Verify that one membership covers the complete absence period.
+        boolean membershipCoversPeriod = membershipRepository
+                .findAllByCustomer_UserIdOrderByJoiningDateDesc(customerId)
+                .stream()
+                .anyMatch(membership ->
+                        !membership.getJoiningDate().isAfter(request.getStartDate())
+                                && (membership.getLeavingDate() == null
+                                || !membership.getLeavingDate().isBefore(request.getEndDate()))
+                );
+
+        if (!membershipCoversPeriod) {
+            markNotEligible(
+                    request,
+                    "The requested absence period is outside the customer's mess membership dates."
+            );
+
+            return response(
+                    request,
+                    "NOT_ELIGIBLE",
+                    BigDecimal.ZERO,
+                    null,
+                    null,
+                    request.getDeductionReason()
+            );
+        }
 
         // Check whether another overlapping request is awaiting review.
         List<CustomerAbsenceRequest> pendingOverlaps =
@@ -155,22 +182,22 @@ public class AbsenceDeductionService {
                                 request.getEndDate()
                         );
 
-      for (LocalDate date = request.getStartDate();
-     !date.isAfter(request.getEndDate());
-     date = date.plusDays(1)) {
+        for (LocalDate date = request.getStartDate();
+             !date.isAfter(request.getEndDate());
+             date = date.plusDays(1)) {
 
-    final LocalDate currentDate = date;
+            final LocalDate currentDate = date;
 
-    for (MealAttendance.MealType mealType :
-            MealAttendance.MealType.values()) {
+            for (MealAttendance.MealType mealType :
+                    MealAttendance.MealType.values()) {
 
-        Optional<MealAttendance> record =
-                attendanceRecords.stream()
-                        .filter(attendance ->
-                                attendance.getAttendanceDate().equals(currentDate)
-                                        && attendance.getMealType() == mealType
-                        )
-                        .findFirst();
+                Optional<MealAttendance> record =
+                        attendanceRecords.stream()
+                                .filter(attendance ->
+                                        attendance.getAttendanceDate().equals(currentDate)
+                                                && attendance.getMealType() == mealType
+                                )
+                                .findFirst();
 
                 if (record.isEmpty()) {
                     markNotEligible(
