@@ -53,7 +53,6 @@ public class PasswordResetService {
 
         String email = request.getEmail().trim().toLowerCase();
 
-        // Same public response is returned whether the account exists or not.
         User user = userRepository.findByEmail(email).orElse(null);
 
         if (user == null
@@ -61,7 +60,6 @@ public class PasswordResetService {
             return;
         }
 
-        // Invalidate any previous unused reset links.
         List<PasswordResetToken> previousTokens =
                 tokenRepository.findAllByUser_UserIdAndUsedFalse(
                         user.getUserId());
@@ -126,9 +124,6 @@ public class PasswordResetService {
                                 "Invalid or expired password reset link."));
 
         if (!resetToken.getExpiresAt().isAfter(LocalDateTime.now())) {
-            resetToken.setUsed(true);
-            tokenRepository.save(resetToken);
-
             throw new IllegalArgumentException(
                     "Invalid or expired password reset link.");
         }
@@ -136,9 +131,6 @@ public class PasswordResetService {
         User user = resetToken.getUser();
 
         if (user.getAccountStatus() != User.AccountStatus.ACTIVE) {
-            resetToken.setUsed(true);
-            tokenRepository.save(resetToken);
-
             throw new IllegalArgumentException(
                     "This account is inactive. Please contact the administrator.");
         }
@@ -146,9 +138,10 @@ public class PasswordResetService {
         user.setPasswordHash(
                 passwordEncoder.encode(request.getPassword()));
 
+        user.setTokenVersion(user.getTokenVersion() + 1);
+
         userRepository.save(user);
 
-        // One-time use: mark this token and all previous unused tokens as used.
         List<PasswordResetToken> unusedTokens =
                 tokenRepository.findAllByUser_UserIdAndUsedFalse(
                         user.getUserId());

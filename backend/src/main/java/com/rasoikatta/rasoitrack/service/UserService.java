@@ -222,9 +222,7 @@ public class UserService {
             }
         }
 
-        owner.setAccountStatus(
-                active ? User.AccountStatus.ACTIVE : User.AccountStatus.INACTIVE
-        );
+        updateAccountStatus(owner, active);
 
         return userRepository.save(owner);
     }
@@ -243,10 +241,20 @@ public class UserService {
                         new IllegalArgumentException("Customer account not found.")
                 );
 
-        customer.setAccountStatus(
-                active ? User.AccountStatus.ACTIVE : User.AccountStatus.INACTIVE
-        );
+        updateAccountStatus(customer, active);
 
         return userRepository.save(customer);
+    }
+
+    private void updateAccountStatus(User user, boolean active) {
+
+        User.AccountStatus newStatus = active
+                ? User.AccountStatus.ACTIVE
+                : User.AccountStatus.INACTIVE;
+
+        if (user.getAccountStatus() != newStatus) {
+            user.setAccountStatus(newStatus);
+            user.setTokenVersion(user.getTokenVersion() + 1);
+        }
     }
 }

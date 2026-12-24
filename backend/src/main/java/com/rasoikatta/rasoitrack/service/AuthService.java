@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import java.time.Instant;
@@ -46,8 +45,11 @@ public class AuthService {
                 .orElseThrow(() ->
                         new BadCredentialsException("Invalid email or password."));
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            throw new BadCredentialsException("Invalid email or password.");
+        if (!passwordEncoder.matches(
+                request.getPassword(), user.getPasswordHash())) {
+
+            throw new BadCredentialsException(
+                    "Invalid email or password.");
         }
 
         if (user.getAccountStatus() != User.AccountStatus.ACTIVE) {
@@ -64,6 +66,7 @@ public class AuthService {
                 .subject(user.getEmail())
                 .claim("userId", user.getUserId())
                 .claim("role", user.getRole().name())
+                .claim("tokenVersion", user.getTokenVersion())
                 .build();
 
         JwsHeader headers = JwsHeader.with(MacAlgorithm.HS256).build();
