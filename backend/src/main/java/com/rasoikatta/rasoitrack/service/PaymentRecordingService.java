@@ -73,29 +73,29 @@ public class PaymentRecordingService {
 
         User owner = userRepository.findByEmail(ownerEmail)
                 .orElseThrow(() ->
-                        new RuntimeException("Owner account not found."));
+                        new IllegalArgumentException("Owner account not found."));
 
         if (!"OWNER".equals(owner.getRole().name())) {
-            throw new RuntimeException(
+            throw new IllegalArgumentException(
                     "Only an Owner can record payments.");
         }
 
         if (!"ACTIVE".equals(owner.getAccountStatus().name())) {
-            throw new RuntimeException(
+            throw new IllegalArgumentException(
                     "Your Owner account is inactive.");
         }
 
         MonthlyBill bill = monthlyBillRepository.findById(billId)
                 .orElseThrow(() ->
-                        new RuntimeException("Bill not found."));
+                        new IllegalArgumentException("Bill not found."));
 
-        if (!"CONFIRMED".equals(bill.getBillStatus().name())) {
-            throw new RuntimeException(
+        if (bill.getBillStatus() != MonthlyBill.BillStatus.CONFIRMED) {
+            throw new IllegalArgumentException(
                     "Payment can only be recorded against a confirmed bill.");
         }
 
         if (balanceTransferRepository.existsBySourceBill_BillId(billId)) {
-            throw new RuntimeException(
+            throw new IllegalArgumentException(
                     "This bill's remaining balance has already been transferred "
                             + "to another bill. Please record the payment against "
                             + "the newer bill instead.");
@@ -107,14 +107,14 @@ public class PaymentRecordingService {
                                 billId,
                                 BillVersion.VersionStatus.CONFIRMED)
                         .orElseThrow(() ->
-                                new RuntimeException(
+                                new IllegalArgumentException(
                                         "Confirmed bill version not found."));
 
         BigDecimal amountPaid = request.getAmountPaid();
 
         if (amountPaid == null
                 || amountPaid.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new RuntimeException(
+            throw new IllegalArgumentException(
                     "Payment amount must be greater than zero.");
         }
 
@@ -124,7 +124,7 @@ public class PaymentRecordingService {
             paymentMethod = Payment.PaymentMethod.valueOf(
                     request.getPaymentMethod().trim().toUpperCase());
         } catch (IllegalArgumentException | NullPointerException exception) {
-            throw new RuntimeException(
+            throw new IllegalArgumentException(
                     "Invalid payment method. Use CASH, UPI, BANK_TRANSFER or OTHER.");
         }
 
@@ -141,6 +141,8 @@ public class PaymentRecordingService {
 
         payment = paymentRepository.save(payment);
 
+        // AUTO allocation remains oldest unpaid bill first.
+        // MANUAL allocation continues to follow the Owner's selected bills.
         paymentAllocationService.allocatePayment(payment, request);
 
         List<PaymentAllocation> allocations =
@@ -152,12 +154,81 @@ public class PaymentRecordingService {
                     allocation.getBill().getBillId());
         }
 
+        List<Map<String, Object>> allocationDetails =
+                new ArrayList<>();
+
+        StringBuilder allocationMessage = new StringBuilder();
+
+        for (PaymentAllocation allocation : allocations) {
+
+            Long allocatedBillId =
+                    allocation.getBill().getBillId();
+
+            BillVersion allocatedBillVersion =
+                    billVersionRepository
+                            .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
+                                    allocatedBillId,
+                                    BillVersion.VersionStatus.CONFIRMED)
+                            .orElseThrow(() ->
+                                    new IllegalArgumentException(
+                                            "Confirmed version not found for bill "
+                                                    + allocatedBillId));
+
+            BigDecimal totalAllocated =
+                    paymentAllocationRepository
+                            .calculateTotalAllocatedForBill(allocatedBillId);
+
+            if (totalAllocated == null) {
+                totalAllocated = BigDecimal.ZERO;
+            }
+
+            BigDecimal remainingBalance =
+                    allocatedBillVersion.getGrandTotal()
+                            .subtract(totalAllocated)
+                            .max(BigDecimal.ZERO);
+
+            MonthlyBill allocatedBill = allocation.getBill();
+
+            Map<String, Object> allocationData =
+                    new LinkedHashMap<>();
+
+            allocationData.put("billId", allocatedBillId);
+            allocationData.put(
+                    "allocatedAmount",
+                    allocation.getAllocatedAmount());
+            allocationData.put(
+                    "totalPaymentsReceived",
+                    totalAllocated);
+            allocationData.put(
+                    "amountLeftToPay",
+                    remainingBalance);
+            allocationData.put(
+                    "paymentStatus",
+                    allocatedBill.getPaymentStatus().name());
+
+            allocationDetails.add(allocationData);
+
+            if (allocationMessage.length() > 0) {
+                allocationMessage.append("\n");
+            }
+
+            allocationMessage.append("Bill #")
+                    .append(allocatedBillId)
+                    .append(": ₹")
+                    .append(allocation.getAllocatedAmount())
+                    .append(" allocated; ₹")
+                    .append(remainingBalance)
+                    .append(" left to pay.");
+        }
+
         notificationService.createNotification(
                 bill.getCustomer().getUserId(),
                 "Payment received",
                 "Your payment of ₹" + amountPaid
                         + " via " + paymentMethod.name()
-                        + " has been recorded successfully.",
+                        + " has been recorded successfully.\n\n"
+                        + "Payment distribution:\n"
+                        + allocationMessage,
                 Notification.NotificationType.PAYMENT,
                 "PAYMENT",
                 payment.getPaymentId()
@@ -182,38 +253,20 @@ public class PaymentRecordingService {
                         "Payment received - RasoiTrack",
                         "Hello " + bill.getCustomer().getFullName() + ",\n\n"
                                 + "Your payment has been recorded successfully.\n\n"
-                                + "Bill number: #" + billId + "\n"
-                                + "Payment amount: ₹" + amountPaid + "\n"
+                                + "Payment recorded from bill: #" + billId + "\n"
+                                + "Total payment amount: ₹" + amountPaid + "\n"
                                 + "Payment method: " + paymentMethod.name() + "\n"
                                 + "Payment reference: "
                                 + (payment.getTransactionReference() == null
                                         ? "Not provided"
                                         : payment.getTransactionReference())
-                                + "\n"
-                                + "Total payments received for this bill: ₹"
-                                + totalPaymentsReceived + "\n"
-                                + "Amount left to pay: ₹"
-                                + amountLeftToPay + "\n\n"
+                                + "\n\n"
+                                + "Payment distribution (oldest unpaid bill first):\n"
+                                + allocationMessage
+                                + "\n\n"
                                 + "Thank you,\nRasoi Katta Team"
                 )
         );
-
-        List<Map<String, Object>> allocationDetails = new ArrayList<>();
-
-        for (PaymentAllocation allocation : allocations) {
-            Map<String, Object> allocationData =
-                    new LinkedHashMap<>();
-
-            allocationData.put(
-                    "billId",
-                    allocation.getBill().getBillId());
-
-            allocationData.put(
-                    "allocatedAmount",
-                    allocation.getAllocatedAmount());
-
-            allocationDetails.add(allocationData);
-        }
 
         Map<String, Object> response = new LinkedHashMap<>();
 
@@ -227,17 +280,21 @@ public class PaymentRecordingService {
                 "transactionReference",
                 payment.getTransactionReference());
         response.put("paymentDate", payment.getPaymentDate());
-        response.put("allocationMode",
+        response.put(
+                "allocationMode",
                 request.getAllocationMode() == null
                         ? "AUTO"
-                        : request.getAllocationMode().toUpperCase());
+                        : request.getAllocationMode().trim().toUpperCase());
+        response.put("allocationRule", "OLDEST_UNPAID_BILL_FIRST");
         response.put("allocations", allocationDetails);
         response.put(
-                "totalPaymentsReceived",
+                "totalPaymentsReceivedForRequestedBill",
                 totalPaymentsReceived);
-        response.put("amountLeftToPay", amountLeftToPay);
         response.put(
-                "paymentStatus",
+                "amountLeftToPayForRequestedBill",
+                amountLeftToPay);
+        response.put(
+                "paymentStatusForRequestedBill",
                 bill.getPaymentStatus().name());
 
         return response;
