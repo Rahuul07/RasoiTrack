@@ -17,15 +17,18 @@ public class PaymentAllocationService {
     private final PaymentAllocationRepository allocationRepository;
     private final MonthlyBillRepository monthlyBillRepository;
     private final BillVersionRepository billVersionRepository;
+    private final BillBalanceTransferRepository balanceTransferRepository;
 
     public PaymentAllocationService(
             PaymentAllocationRepository allocationRepository,
             MonthlyBillRepository monthlyBillRepository,
-            BillVersionRepository billVersionRepository) {
+            BillVersionRepository billVersionRepository,
+            BillBalanceTransferRepository balanceTransferRepository) {
 
         this.allocationRepository = allocationRepository;
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
+        this.balanceTransferRepository = balanceTransferRepository;
     }
 
     @Transactional
@@ -43,8 +46,7 @@ public class PaymentAllocationService {
             allocateManually(payment, request.getAllocations());
         } else {
             throw new IllegalArgumentException(
-                    "Allocation mode must be AUTO or MANUAL."
-            );
+                    "Allocation mode must be AUTO or MANUAL.");
         }
     }
 
@@ -55,13 +57,11 @@ public class PaymentAllocationService {
         List<MonthlyBill> bills =
                 monthlyBillRepository
                         .findAllByCustomer_UserIdOrderByBillingStartDateDesc(
-                                customerId
-                        );
+                                customerId);
 
-        // Oldest billing period first.
+        // Oldest eligible billing period first.
         bills.sort(
-                Comparator.comparing(MonthlyBill::getBillingStartDate)
-        );
+                Comparator.comparing(MonthlyBill::getBillingStartDate));
 
         BigDecimal remaining = payment.getAmountPaid();
 
@@ -77,8 +77,7 @@ public class PaymentAllocationService {
                 continue;
             }
 
-            BigDecimal allocationAmount =
-                    remaining.min(billBalance);
+            BigDecimal allocationAmount = remaining.min(billBalance);
 
             saveAllocation(payment, bill, allocationAmount);
 
@@ -88,8 +87,7 @@ public class PaymentAllocationService {
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
             throw new IllegalArgumentException(
                     "Payment exceeds the customer's total unpaid confirmed bills. "
-                    + "Unallocated amount: " + remaining
-            );
+                            + "Unallocated amount: " + remaining);
         }
     }
 
@@ -99,8 +97,7 @@ public class PaymentAllocationService {
 
         if (allocations == null || allocations.isEmpty()) {
             throw new IllegalArgumentException(
-                    "At least one bill allocation is required for manual mode."
-            );
+                    "At least one bill allocation is required for manual mode.");
         }
 
         BigDecimal totalAllocated = BigDecimal.ZERO;
@@ -111,27 +108,30 @@ public class PaymentAllocationService {
             if (item.getBillId() == null || item.getAmount() == null
                     || item.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new IllegalArgumentException(
-                        "Each allocation must have a valid bill ID and positive amount."
-                );
+                        "Each allocation must have a valid bill ID and positive amount.");
             }
 
             if (!allocatedBillIds.add(item.getBillId())) {
                 throw new IllegalArgumentException(
-                        "A bill cannot appear more than once in manual allocations."
-                );
+                        "A bill cannot appear more than once in manual allocations.");
             }
 
             MonthlyBill bill = monthlyBillRepository
                     .findById(item.getBillId())
                     .orElseThrow(() -> new IllegalArgumentException(
-                            "Bill not found: " + item.getBillId()
-                    ));
+                            "Bill not found: " + item.getBillId()));
 
             if (!bill.getCustomer().getUserId()
                     .equals(payment.getCustomer().getUserId())) {
                 throw new IllegalArgumentException(
-                        "You cannot allocate payment to another customer's bill."
-                );
+                        "You cannot allocate payment to another customer's bill.");
+            }
+
+            if (balanceTransferRepository.existsBySourceBill_BillId(
+                    bill.getBillId())) {
+                throw new IllegalArgumentException(
+                        "This bill's remaining balance has already been transferred "
+                                + "to another bill. Allocate payment to the newer bill.");
             }
 
             BigDecimal billBalance = getBillBalance(bill);
@@ -139,8 +139,7 @@ public class PaymentAllocationService {
             if (item.getAmount().compareTo(billBalance) > 0) {
                 throw new IllegalArgumentException(
                         "Allocation exceeds the remaining amount of bill "
-                        + bill.getBillId()
-                );
+                                + bill.getBillId());
             }
 
             saveAllocation(payment, bill, item.getAmount());
@@ -150,8 +149,7 @@ public class PaymentAllocationService {
 
         if (totalAllocated.compareTo(payment.getAmountPaid()) != 0) {
             throw new IllegalArgumentException(
-                    "Manual allocations must equal the total payment amount."
-            );
+                    "Manual allocations must equal the total payment amount.");
         }
     }
 
@@ -161,12 +159,17 @@ public class PaymentAllocationService {
             return BigDecimal.ZERO;
         }
 
+        // A source bill is no longer separately payable after transfer.
+        if (balanceTransferRepository.existsBySourceBill_BillId(
+                bill.getBillId())) {
+            return BigDecimal.ZERO;
+        }
+
         BillVersion confirmedVersion =
                 billVersionRepository
                         .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
                                 bill.getBillId(),
-                                BillVersion.VersionStatus.CONFIRMED
-                        )
+                                BillVersion.VersionStatus.CONFIRMED)
                         .orElse(null);
 
         if (confirmedVersion == null) {
@@ -175,8 +178,7 @@ public class PaymentAllocationService {
 
         BigDecimal paid =
                 allocationRepository.calculateTotalAllocatedForBill(
-                        bill.getBillId()
-                );
+                        bill.getBillId());
 
         if (paid == null) {
             paid = BigDecimal.ZERO;

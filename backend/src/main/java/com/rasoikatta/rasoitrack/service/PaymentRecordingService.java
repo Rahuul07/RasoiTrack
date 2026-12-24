@@ -9,6 +9,7 @@ import com.rasoikatta.rasoitrack.entity.Payment;
 import com.rasoikatta.rasoitrack.entity.PaymentAllocation;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.event.EmailRequestedEvent;
+import com.rasoikatta.rasoitrack.repository.BillBalanceTransferRepository;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
 import com.rasoikatta.rasoitrack.repository.PaymentAllocationRepository;
@@ -36,6 +37,7 @@ public class PaymentRecordingService {
     private final PaymentAllocationService paymentAllocationService;
     private final PaymentAllocationRepository paymentAllocationRepository;
     private final BillPaymentStatusService billPaymentStatusService;
+    private final BillBalanceTransferRepository balanceTransferRepository;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -47,6 +49,7 @@ public class PaymentRecordingService {
             PaymentAllocationService paymentAllocationService,
             PaymentAllocationRepository paymentAllocationRepository,
             BillPaymentStatusService billPaymentStatusService,
+            BillBalanceTransferRepository balanceTransferRepository,
             NotificationService notificationService,
             ApplicationEventPublisher eventPublisher) {
 
@@ -57,6 +60,7 @@ public class PaymentRecordingService {
         this.paymentAllocationService = paymentAllocationService;
         this.paymentAllocationRepository = paymentAllocationRepository;
         this.billPaymentStatusService = billPaymentStatusService;
+        this.balanceTransferRepository = balanceTransferRepository;
         this.notificationService = notificationService;
         this.eventPublisher = eventPublisher;
     }
@@ -90,6 +94,13 @@ public class PaymentRecordingService {
                     "Payment can only be recorded against a confirmed bill.");
         }
 
+        if (balanceTransferRepository.existsBySourceBill_BillId(billId)) {
+            throw new RuntimeException(
+                    "This bill's remaining balance has already been transferred "
+                            + "to another bill. Please record the payment against "
+                            + "the newer bill instead.");
+        }
+
         BillVersion confirmedVersion =
                 billVersionRepository
                         .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
@@ -101,8 +112,8 @@ public class PaymentRecordingService {
 
         BigDecimal amountPaid = request.getAmountPaid();
 
-        if (amountPaid == null ||
-                amountPaid.compareTo(BigDecimal.ZERO) <= 0) {
+        if (amountPaid == null
+                || amountPaid.compareTo(BigDecimal.ZERO) <= 0) {
             throw new RuntimeException(
                     "Payment amount must be greater than zero.");
         }
@@ -112,7 +123,7 @@ public class PaymentRecordingService {
         try {
             paymentMethod = Payment.PaymentMethod.valueOf(
                     request.getPaymentMethod().trim().toUpperCase());
-        } catch (IllegalArgumentException exception) {
+        } catch (IllegalArgumentException | NullPointerException exception) {
             throw new RuntimeException(
                     "Invalid payment method. Use CASH, UPI, BANK_TRANSFER or OTHER.");
         }
@@ -146,8 +157,7 @@ public class PaymentRecordingService {
                 "Payment received",
                 "Your payment of ₹" + amountPaid
                         + " via " + paymentMethod.name()
-                        + " has been recorded successfully for Bill #"
-                        + billId + ".",
+                        + " has been recorded successfully.",
                 Notification.NotificationType.PAYMENT,
                 "PAYMENT",
                 payment.getPaymentId()
@@ -156,15 +166,15 @@ public class PaymentRecordingService {
         BigDecimal totalPaymentsReceived =
                 paymentRepository.calculateTotalPaymentsForBill(billId);
 
-        BigDecimal amountLeftToPay =
-                confirmedVersion.getGrandTotal()
-                        .subtract(totalPaymentsReceived);
-
-        if (amountLeftToPay.compareTo(BigDecimal.ZERO) < 0) {
-            amountLeftToPay = BigDecimal.ZERO;
+        if (totalPaymentsReceived == null) {
+            totalPaymentsReceived = BigDecimal.ZERO;
         }
 
-        // Send payment receipt email after successful database commit.
+        BigDecimal amountLeftToPay =
+                confirmedVersion.getGrandTotal()
+                        .subtract(totalPaymentsReceived)
+                        .max(BigDecimal.ZERO);
+
         eventPublisher.publishEvent(
                 new EmailRequestedEvent(
                         bill.getCustomer().getEmail(),

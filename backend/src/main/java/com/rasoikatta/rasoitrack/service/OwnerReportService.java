@@ -21,19 +21,22 @@ public class OwnerReportService {
     private final MonthlyBillRepository monthlyBillRepository;
     private final BillVersionRepository billVersionRepository;
     private final PaymentRepository paymentRepository;
+    private final BillBalanceTransferRepository balanceTransferRepository;
 
     public OwnerReportService(
             UserRepository userRepository,
             MealAttendanceRepository attendanceRepository,
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
-            PaymentRepository paymentRepository) {
+            PaymentRepository paymentRepository,
+            BillBalanceTransferRepository balanceTransferRepository) {
 
         this.userRepository = userRepository;
         this.attendanceRepository = attendanceRepository;
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
         this.paymentRepository = paymentRepository;
+        this.balanceTransferRepository = balanceTransferRepository;
     }
 
     public Map<String, Object> getOwnerReports(
@@ -43,8 +46,7 @@ public class OwnerReportService {
 
         User owner = userRepository.findByEmail(ownerEmail)
                 .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Owner account not found."));
+                        new IllegalArgumentException("Owner account not found."));
 
         if (owner.getRole() != User.Role.OWNER
                 || owner.getAccountStatus() != User.AccountStatus.ACTIVE) {
@@ -92,8 +94,7 @@ public class OwnerReportService {
         for (MealAttendance record : attendanceRecords) {
 
             Map<String, Long> mealSummary =
-                    attendanceByMealType.get(
-                            record.getMealType().name());
+                    attendanceByMealType.get(record.getMealType().name());
 
             mealSummary.put(
                     "total",
@@ -124,19 +125,15 @@ public class OwnerReportService {
 
         attendanceReport.put(
                 "totalRecordedMeals", attendanceRecords.size());
-
         attendanceReport.put("totalPresent", totalPresent);
         attendanceReport.put("totalMissed", totalMissed);
-
-        attendanceReport.put(
-                "attendanceByMealType", attendanceByMealType);
+        attendanceReport.put("attendanceByMealType", attendanceByMealType);
 
         // -------------------------------------------------
         // 2. BILLING REPORT
         // -------------------------------------------------
 
-        List<MonthlyBill> allBills =
-                monthlyBillRepository.findAll();
+        List<MonthlyBill> allBills = monthlyBillRepository.findAll();
 
         BigDecimal totalBilledAmount = BigDecimal.ZERO;
         BigDecimal totalReceivedForBills = BigDecimal.ZERO;
@@ -173,8 +170,7 @@ public class OwnerReportService {
                 continue;
             }
 
-            BigDecimal grandTotal =
-                    confirmedVersion.getGrandTotal();
+            BigDecimal grandTotal = confirmedVersion.getGrandTotal();
 
             BigDecimal paymentsReceived =
                     paymentRepository.calculateTotalPaymentsForBill(
@@ -184,14 +180,29 @@ public class OwnerReportService {
                 paymentsReceived = BigDecimal.ZERO;
             }
 
-            BigDecimal amountLeft = grandTotal
+            BigDecimal transferredAmount =
+                    balanceTransferRepository
+                            .calculateTransferredAmountForSourceBill(
+                                    bill.getBillId());
+
+            if (transferredAmount == null) {
+                transferredAmount = BigDecimal.ZERO;
+            }
+
+            // Remove transferred amounts from the source bill's
+            // reportable balance so the debt is not counted twice.
+            BigDecimal netBilledAmount =
+                    grandTotal.subtract(transferredAmount)
+                            .max(BigDecimal.ZERO);
+
+            BigDecimal amountLeft = netBilledAmount
                     .subtract(paymentsReceived)
                     .max(BigDecimal.ZERO);
 
             confirmedBillCount++;
 
             totalBilledAmount =
-                    totalBilledAmount.add(grandTotal);
+                    totalBilledAmount.add(netBilledAmount);
 
             totalReceivedForBills =
                     totalReceivedForBills.add(paymentsReceived);
@@ -217,11 +228,12 @@ public class OwnerReportService {
                                 summary.put(
                                         "totalBilledAmount",
                                         BigDecimal.ZERO);
-
                                 summary.put(
                                         "totalPaymentsReceived",
                                         BigDecimal.ZERO);
-
+                                summary.put(
+                                        "totalTransferredAmount",
+                                        BigDecimal.ZERO);
                                 summary.put(
                                         "totalAmountLeftToPay",
                                         BigDecimal.ZERO);
@@ -236,18 +248,21 @@ public class OwnerReportService {
             customerSummary.put(
                     "totalBilledAmount",
                     ((BigDecimal) customerSummary.get("totalBilledAmount"))
-                            .add(grandTotal));
+                            .add(netBilledAmount));
 
             customerSummary.put(
                     "totalPaymentsReceived",
-                    ((BigDecimal) customerSummary.get(
-                            "totalPaymentsReceived"))
+                    ((BigDecimal) customerSummary.get("totalPaymentsReceived"))
                             .add(paymentsReceived));
 
             customerSummary.put(
+                    "totalTransferredAmount",
+                    ((BigDecimal) customerSummary.get("totalTransferredAmount"))
+                            .add(transferredAmount));
+
+            customerSummary.put(
                     "totalAmountLeftToPay",
-                    ((BigDecimal) customerSummary.get(
-                            "totalAmountLeftToPay"))
+                    ((BigDecimal) customerSummary.get("totalAmountLeftToPay"))
                             .add(amountLeft));
         }
 
@@ -256,10 +271,7 @@ public class OwnerReportService {
 
         billingReport.put("confirmedBillCount", confirmedBillCount);
         billingReport.put("totalBilledAmount", totalBilledAmount);
-
-        billingReport.put(
-                "totalPaymentsReceived", totalReceivedForBills);
-
+        billingReport.put("totalPaymentsReceived", totalReceivedForBills);
         billingReport.put("totalAmountLeftToPay", totalAmountLeft);
 
         billingReport.put(
@@ -270,8 +282,7 @@ public class OwnerReportService {
         // 3. PAYMENT COLLECTION REPORT
         // -------------------------------------------------
 
-        LocalDateTime paymentStart =
-                startDate.atStartOfDay();
+        LocalDateTime paymentStart = startDate.atStartOfDay();
 
         LocalDateTime paymentEnd =
                 endDate.plusDays(1).atStartOfDay().minusNanos(1);
@@ -292,8 +303,7 @@ public class OwnerReportService {
         for (Payment.PaymentMethod method
                 : Payment.PaymentMethod.values()) {
 
-            collectionsByMethod.put(
-                    method.name(), BigDecimal.ZERO);
+            collectionsByMethod.put(method.name(), BigDecimal.ZERO);
         }
 
         for (Payment payment : payments) {
@@ -326,27 +336,20 @@ public class OwnerReportService {
 
         collectionReport.put("paymentCount", payments.size());
         collectionReport.put("totalCollected", totalCollected);
-
-        collectionReport.put(
-                "collectionsByMethod", collectionsByMethod);
-
-        collectionReport.put(
-                "collectionsByDate", collectionsByDate);
+        collectionReport.put("collectionsByMethod", collectionsByMethod);
+        collectionReport.put("collectionsByDate", collectionsByDate);
 
         // -------------------------------------------------
         // FINAL RESPONSE
         // -------------------------------------------------
 
-        Map<String, Object> response =
-                new LinkedHashMap<>();
+        Map<String, Object> response = new LinkedHashMap<>();
 
         response.put("startDate", startDate);
         response.put("endDate", endDate);
-
         response.put("attendanceReport", attendanceReport);
         response.put("billingReport", billingReport);
         response.put("collectionReport", collectionReport);
-
         response.put("generatedAt", LocalDateTime.now());
 
         return response;

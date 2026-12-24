@@ -29,6 +29,8 @@ public class MonthlyBillService {
     private final MessFeeHistoryRepository messFeeHistoryRepository;
     private final ExtraOrderRepository extraOrderRepository;
     private final PaymentRepository paymentRepository;
+    private final PaymentAllocationRepository paymentAllocationRepository;
+    private final BillBalanceTransferRepository balanceTransferRepository;
     private final EntityManager entityManager;
 
     public MonthlyBillService(
@@ -40,6 +42,8 @@ public class MonthlyBillService {
             MessFeeHistoryRepository messFeeHistoryRepository,
             ExtraOrderRepository extraOrderRepository,
             PaymentRepository paymentRepository,
+            PaymentAllocationRepository paymentAllocationRepository,
+            BillBalanceTransferRepository balanceTransferRepository,
             EntityManager entityManager) {
 
         this.userRepository = userRepository;
@@ -50,6 +54,8 @@ public class MonthlyBillService {
         this.messFeeHistoryRepository = messFeeHistoryRepository;
         this.extraOrderRepository = extraOrderRepository;
         this.paymentRepository = paymentRepository;
+        this.paymentAllocationRepository = paymentAllocationRepository;
+        this.balanceTransferRepository = balanceTransferRepository;
         this.entityManager = entityManager;
     }
 
@@ -62,7 +68,6 @@ public class MonthlyBillService {
         LocalDate endDate = request.getBillingEndDate();
         LocalDate dueDate = request.getDueDate();
 
-        // 1. Validate request dates.
         if (customerId == null || startDate == null
                 || endDate == null || dueDate == null) {
             throw new IllegalArgumentException(
@@ -79,11 +84,9 @@ public class MonthlyBillService {
                     "Payment due date cannot be before the billing end date.");
         }
 
-        // 2. Find customer.
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Customer not found."));
+                        new IllegalArgumentException("Customer not found."));
 
         if (customer.getRole() != User.Role.CUSTOMER) {
             throw new IllegalArgumentException(
@@ -95,7 +98,6 @@ public class MonthlyBillService {
                     "This customer account is inactive.");
         }
 
-        // 3. Verify that a membership covers the requested period.
         List<CustomerMembership> memberships =
                 membershipRepository.findMembershipsOverlappingBillingPeriod(
                         customerId, startDate, endDate);
@@ -111,7 +113,6 @@ public class MonthlyBillService {
                     "No customer membership covers the complete billing period.");
         }
 
-        // 4. Prevent duplicate or overlapping monthly bills.
         List<MonthlyBill> existingBills =
                 monthlyBillRepository
                         .findAllByCustomer_UserIdOrderByBillingStartDateDesc(
@@ -132,7 +133,6 @@ public class MonthlyBillService {
                     "A monthly bill already exists for an overlapping billing period.");
         }
 
-        // 5. Find the applicable monthly fee.
         List<MessFeeHistory> applicableFees =
                 messFeeHistoryRepository.findApplicableFees(startDate);
 
@@ -154,7 +154,6 @@ public class MonthlyBillService {
                     "The applicable monthly fee must be greater than zero.");
         }
 
-        // 6. Create the monthly bill.
         MonthlyBill bill = new MonthlyBill();
 
         bill.setCustomer(customer);
@@ -169,7 +168,6 @@ public class MonthlyBillService {
 
         bill = monthlyBillRepository.saveAndFlush(bill);
 
-        // Explicitly populate the database timestamps.
         entityManager.createNativeQuery("""
                 UPDATE monthly_bills
                 SET created_at = CURRENT_TIMESTAMP,
@@ -179,10 +177,8 @@ public class MonthlyBillService {
                 .setParameter("billId", bill.getBillId())
                 .executeUpdate();
 
-        // Refresh the entity to retrieve the actual database timestamps.
         entityManager.refresh(bill);
 
-        // 7. Create the first draft version.
         BillVersion version = new BillVersion();
 
         version.setMonthlyBill(bill);
@@ -197,7 +193,6 @@ public class MonthlyBillService {
 
         List<BillItem> billItems = new ArrayList<>();
 
-        // 8. Add monthly mess fee.
         BillItem monthlyFeeItem = new BillItem();
 
         monthlyFeeItem.setBillVersion(version);
@@ -210,7 +205,82 @@ public class MonthlyBillService {
 
         billItems.add(monthlyFeeItem);
 
-        // 9. Retrieve extra orders within the billing period.
+        // Add eligible previous balances to this draft.
+        // The actual transfer is created only when this bill is confirmed.
+        for (MonthlyBill previousBill : existingBills) {
+
+            if (previousBill.getBillStatus()
+                    != MonthlyBill.BillStatus.CONFIRMED) {
+                continue;
+            }
+
+            if (previousBill.getBillingEndDate() == null
+                    || !previousBill.getBillingEndDate().isBefore(startDate)) {
+                continue;
+            }
+
+            if (balanceTransferRepository.existsBySourceBill_BillId(
+                    previousBill.getBillId())) {
+                continue;
+            }
+
+            BillVersion previousConfirmedVersion =
+                    billVersionRepository
+                            .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
+                                    previousBill.getBillId(),
+                                    BillVersion.VersionStatus.CONFIRMED)
+                            .orElse(null);
+
+            if (previousConfirmedVersion == null
+                    || previousConfirmedVersion.getGrandTotal() == null) {
+                continue;
+            }
+
+            BigDecimal allocated =
+                    paymentAllocationRepository.calculateTotalAllocatedForBill(
+                            previousBill.getBillId());
+
+            if (allocated == null) {
+                allocated = BigDecimal.ZERO;
+            }
+
+            BigDecimal transferred =
+                    balanceTransferRepository
+                            .calculateTransferredAmountForSourceBill(
+                                    previousBill.getBillId());
+
+            if (transferred == null) {
+                transferred = BigDecimal.ZERO;
+            }
+
+            BigDecimal previousBalance =
+                    previousConfirmedVersion.getGrandTotal()
+                            .subtract(allocated)
+                            .subtract(transferred)
+                            .max(BigDecimal.ZERO);
+
+            if (previousBalance.signum() <= 0) {
+                continue;
+            }
+
+            BillItem previousBalanceItem = new BillItem();
+
+            previousBalanceItem.setBillVersion(version);
+            previousBalanceItem.setItemType(
+                    BillItem.ItemType.PREVIOUS_BALANCE);
+            previousBalanceItem.setDescription(
+                    "Previous balance from Bill #"
+                            + previousBill.getBillId());
+            previousBalanceItem.setQuantity(BigDecimal.ONE);
+            previousBalanceItem.setUnitPrice(previousBalance);
+            previousBalanceItem.setTotalAmount(previousBalance);
+            previousBalanceItem.setServiceDate(startDate);
+            previousBalanceItem.setSourceType("PREVIOUS_BILL");
+            previousBalanceItem.setSourceId(previousBill.getBillId());
+
+            billItems.add(previousBalanceItem);
+        }
+
         LocalDateTime periodStart = startDate.atStartOfDay();
         LocalDateTime periodEnd = endDate.plusDays(1).atStartOfDay();
 
@@ -244,10 +314,8 @@ public class MonthlyBillService {
             billItems.add(extraItem);
         }
 
-        // 10. Save all bill items.
         billItems = billItemRepository.saveAll(billItems);
 
-        // 11. Calculate the initial draft totals.
         BigDecimal totalBeforeDeductions = billItems.stream()
                 .map(BillItem::getTotalAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -258,7 +326,6 @@ public class MonthlyBillService {
 
         billVersionRepository.save(version);
 
-        // 12. Return the generated bill.
         return buildResponse(bill, version, billItems);
     }
 

@@ -1,11 +1,13 @@
+
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.entity.BillVersion;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
 import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.repository.BillBalanceTransferRepository;
 import com.rasoikatta.rasoitrack.repository.BillVersionRepository;
 import com.rasoikatta.rasoitrack.repository.MonthlyBillRepository;
-import com.rasoikatta.rasoitrack.repository.PaymentRepository;
+import com.rasoikatta.rasoitrack.repository.PaymentAllocationRepository;
 import com.rasoikatta.rasoitrack.repository.UserRepository;
 
 import org.springframework.stereotype.Service;
@@ -24,18 +26,21 @@ public class PreviousBalanceService {
     private final UserRepository userRepository;
     private final MonthlyBillRepository monthlyBillRepository;
     private final BillVersionRepository billVersionRepository;
-    private final PaymentRepository paymentRepository;
+    private final PaymentAllocationRepository paymentAllocationRepository;
+    private final BillBalanceTransferRepository balanceTransferRepository;
 
     public PreviousBalanceService(
             UserRepository userRepository,
             MonthlyBillRepository monthlyBillRepository,
             BillVersionRepository billVersionRepository,
-            PaymentRepository paymentRepository) {
+            PaymentAllocationRepository paymentAllocationRepository,
+            BillBalanceTransferRepository balanceTransferRepository) {
 
         this.userRepository = userRepository;
         this.monthlyBillRepository = monthlyBillRepository;
         this.billVersionRepository = billVersionRepository;
-        this.paymentRepository = paymentRepository;
+        this.paymentAllocationRepository = paymentAllocationRepository;
+        this.balanceTransferRepository = balanceTransferRepository;
     }
 
     @Transactional(readOnly = true)
@@ -97,16 +102,26 @@ public class PreviousBalanceService {
                 continue;
             }
 
-            BigDecimal paymentsReceived =
-                    paymentRepository.calculateTotalPaymentsForBill(
-                            bill.getBillId());
+            BigDecimal allocated =
+                    paymentAllocationRepository
+                            .calculateTotalAllocatedForBill(bill.getBillId());
 
-            if (paymentsReceived == null) {
-                paymentsReceived = BigDecimal.ZERO;
+            if (allocated == null) {
+                allocated = BigDecimal.ZERO;
+            }
+
+            BigDecimal transferred =
+                    balanceTransferRepository
+                            .calculateTransferredAmountForSourceBill(
+                                    bill.getBillId());
+
+            if (transferred == null) {
+                transferred = BigDecimal.ZERO;
             }
 
             BigDecimal amountLeft = confirmedVersion.getGrandTotal()
-                    .subtract(paymentsReceived)
+                    .subtract(allocated)
+                    .subtract(transferred)
                     .max(BigDecimal.ZERO);
 
             if (amountLeft.signum() <= 0) {
@@ -120,7 +135,8 @@ public class PreviousBalanceService {
             billBalance.put("billingStartDate", bill.getBillingStartDate());
             billBalance.put("billingEndDate", bill.getBillingEndDate());
             billBalance.put("grandTotal", confirmedVersion.getGrandTotal());
-            billBalance.put("paymentsReceived", paymentsReceived);
+            billBalance.put("paymentsReceived", allocated);
+            billBalance.put("transferredAmount", transferred);
             billBalance.put("amountLeftToPay", amountLeft);
 
             billBalances.add(billBalance);
