@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.RegisterRequest;
@@ -164,7 +163,6 @@ public class UserService {
         for (User admin : admins) {
             if (admin.getAccountStatus() == User.AccountStatus.ACTIVE) {
 
-                // New: Notify the Admin inside RasoiTrack.
                 notificationService.createNotification(
                         admin.getUserId(),
                         "New Owner account created",
@@ -177,7 +175,6 @@ public class UserService {
                         savedOwner.getUserId()
                 );
 
-                // Existing Admin email notification is preserved.
                 eventPublisher.publishEvent(new EmailRequestedEvent(
                         admin.getEmail(),
                         admin.getFullName(),
@@ -207,6 +204,23 @@ public class UserService {
                 .orElseThrow(() ->
                         new IllegalArgumentException("Owner account not found.")
                 );
+
+        if (!active
+                && owner.getAccountStatus() == User.AccountStatus.ACTIVE) {
+
+            List<User> activeOwners =
+                    userRepository.findAllByRoleAndAccountStatusForUpdate(
+                            User.Role.OWNER,
+                            User.AccountStatus.ACTIVE
+                    );
+
+            if (activeOwners.size() <= 1) {
+                throw new IllegalStateException(
+                        "The last active Owner account cannot be deactivated. "
+                                + "Activate another Owner account first."
+                );
+            }
+        }
 
         owner.setAccountStatus(
                 active ? User.AccountStatus.ACTIVE : User.AccountStatus.INACTIVE

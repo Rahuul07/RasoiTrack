@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.controller;
 
 import com.rasoikatta.rasoitrack.dto.CreateOwnerRequest;
@@ -78,6 +77,11 @@ public class AdminController {
                         : "Owner account deactivated successfully.",
                     "owner", userResponse(owner)
                 )
+            );
+
+        } catch (IllegalStateException exception) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                Map.of("message", exception.getMessage())
             );
 
         } catch (IllegalArgumentException exception) {
