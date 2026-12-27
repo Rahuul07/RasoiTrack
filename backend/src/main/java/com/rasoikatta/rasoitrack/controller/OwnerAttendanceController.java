@@ -22,7 +22,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/owner/attendance")
-@CrossOrigin(origins = "http://localhost:5173")
 public class OwnerAttendanceController {
 
     private final OwnerAttendanceService attendanceService;

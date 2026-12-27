@@ -15,7 +15,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/owner/bills")
-@CrossOrigin(origins = "http://localhost:5173")
 public class OwnerMonthlyBillController {
 
     private final MonthlyBillService monthlyBillService;

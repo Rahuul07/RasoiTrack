@@ -21,6 +21,3 @@ backend/target/
 *.log
 
 
-
-//FOR BACKEND STARTING PERPOSE ONLY  
-//.\mvnw.cmd spring-boot:run
