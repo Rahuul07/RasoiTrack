@@ -32,6 +32,7 @@ public class MonthlyBillService {
     private final PaymentAllocationRepository paymentAllocationRepository;
     private final BillBalanceTransferRepository balanceTransferRepository;
     private final EntityManager entityManager;
+    private final MessClosureService messClosureService;
 
     public MonthlyBillService(
             UserRepository userRepository,
@@ -44,7 +45,8 @@ public class MonthlyBillService {
             PaymentRepository paymentRepository,
             PaymentAllocationRepository paymentAllocationRepository,
             BillBalanceTransferRepository balanceTransferRepository,
-            EntityManager entityManager) {
+            EntityManager entityManager,
+            MessClosureService messClosureService) {
 
         this.userRepository = userRepository;
         this.monthlyBillRepository = monthlyBillRepository;
@@ -57,6 +59,7 @@ public class MonthlyBillService {
         this.paymentAllocationRepository = paymentAllocationRepository;
         this.balanceTransferRepository = balanceTransferRepository;
         this.entityManager = entityManager;
+        this.messClosureService = messClosureService;
     }
 
     @Transactional
@@ -325,6 +328,16 @@ public class MonthlyBillService {
         version.setGrandTotal(totalBeforeDeductions);
 
         billVersionRepository.save(version);
+
+        // Apply any previously pending full-day mess-closure deductions
+        // now that this customer has a suitable DRAFT monthly bill.
+        messClosureService.processPendingForCustomer(customerId);
+
+        version = billVersionRepository.findById(version.getVersionId())
+                .orElse(version);
+        billItems = billItemRepository
+                .findAllByBillVersion_VersionIdOrderByBillItemIdAsc(
+                        version.getVersionId());
 
         return buildResponse(bill, version, billItems);
     }

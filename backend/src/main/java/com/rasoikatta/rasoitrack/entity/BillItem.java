@@ -52,6 +52,7 @@ public class BillItem {
         EXTRA_ITEM,
         PREVIOUS_BALANCE,
         ABSENCE_DEDUCTION,
+        MESS_CLOSURE_DEDUCTION,
         MEAL_CHARGE,
         OTHER_ADJUSTMENT
     }

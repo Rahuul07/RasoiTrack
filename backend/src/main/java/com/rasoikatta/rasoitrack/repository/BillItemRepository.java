@@ -40,6 +40,19 @@ public interface BillItemRepository extends JpaRepository<BillItem, Long> {
             @Param("itemType") BillItem.ItemType itemType
     );
 
+    // Combined absence and full-day mess-closure deductions share one monthly-fee cap.
+    @Query("""
+        SELECT COALESCE(SUM(ABS(item.totalAmount)), 0)
+        FROM BillItem item
+        WHERE item.billVersion.versionId = :versionId
+        AND (item.itemType = :absenceType OR item.itemType = :closureType)
+        """)
+    BigDecimal calculateTotalSharedAbsenceAndClosureDeductions(
+            @Param("versionId") Long versionId,
+            @Param("absenceType") BillItem.ItemType absenceType,
+            @Param("closureType") BillItem.ItemType closureType
+    );
+
     // Get every item belonging to a bill version.
     List<BillItem> findAllByBillVersion_VersionIdOrderByBillItemIdAsc(
             Long versionId

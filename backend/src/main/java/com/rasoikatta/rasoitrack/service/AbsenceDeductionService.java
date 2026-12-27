@@ -325,9 +325,10 @@ public class AbsenceDeductionService {
 
         // Enforce the maximum absence deduction of the monthly fee.
         BigDecimal existingAbsenceDeductions =
-                billItemRepository.calculateTotalDeductions(
+                billItemRepository.calculateTotalSharedAbsenceAndClosureDeductions(
                         version.getVersionId(),
-                        BillItem.ItemType.ABSENCE_DEDUCTION
+                        BillItem.ItemType.ABSENCE_DEDUCTION,
+                        BillItem.ItemType.MESS_CLOSURE_DEDUCTION
                 );
 
         if (existingAbsenceDeductions == null) {
@@ -340,7 +341,7 @@ public class AbsenceDeductionService {
         if (remainingLimit.compareTo(BigDecimal.ZERO) <= 0) {
             markNotEligible(
                     request,
-                    "The maximum absence deduction for this monthly bill has already been reached."
+                    "The combined absence and mess-closure deduction limit for this monthly bill has already been reached."
             );
 
             return response(
