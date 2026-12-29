@@ -63,23 +63,37 @@ class PaymentAllocationServiceTests {
         paidAmounts.clear();
         bills.clear();
 
-        org.mockito.Mockito.lenient()
-        .when(balanceTransferRepository.existsBySourceBill_BillId(anyLong()))
+        lenient()
+                .when(monthlyBillRepository.findAllByCustomerIdForUpdate(anyLong()))
+                .thenAnswer(invocation -> {
+                    Long customerId = invocation.getArgument(0);
+
+                    return bills.values().stream()
+                            .filter(bill -> bill.getCustomer() != null
+                                    && customerId.equals(
+                                            bill.getCustomer().getUserId()))
+                            .sorted(Comparator.comparing(MonthlyBill::getBillId))
+                            .collect(java.util.stream.Collectors.toCollection(
+                                    ArrayList::new));
+                });
+
+        lenient()
+                .when(balanceTransferRepository.existsBySourceBill_BillId(anyLong()))
                 .thenReturn(false);
 
-        org.mockito.Mockito.lenient()
-        .when(allocationRepository.calculateTotalAllocatedForBill(anyLong()))
+        lenient()
+                .when(allocationRepository.calculateTotalAllocatedForBill(anyLong()))
                 .thenAnswer(invocation ->
                         paidAmounts.getOrDefault(
                                 invocation.getArgument(0),
                                 BigDecimal.ZERO
                         ));
 
-        org.mockito.Mockito.lenient()
-        .when(billVersionRepository
-                .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
-                        anyLong(),
-                        eq(BillVersion.VersionStatus.CONFIRMED)))
+        lenient()
+                .when(billVersionRepository
+                        .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
+                                anyLong(),
+                                eq(BillVersion.VersionStatus.CONFIRMED)))
                 .thenAnswer(invocation -> {
                     Long billId = invocation.getArgument(0);
                     MonthlyBill bill = bills.get(billId);
@@ -153,6 +167,24 @@ class PaymentAllocationServiceTests {
     }
 
     @Test
+    void shouldLockCustomerBillsBeforeAutoAllocation() {
+
+        createBill(
+                1L, LocalDate.of(2026, 12, 19),
+                "100.00", MonthlyBill.BillStatus.CONFIRMED);
+
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
+                .thenReturn(new ArrayList<>(bills.values()));
+
+        payment.setAmountPaid(new BigDecimal("50.00"));
+
+        service.allocatePayment(payment, autoRequest());
+
+        verify(monthlyBillRepository).findAllByCustomerIdForUpdate(10L);
+        assertEquals(1, savedAllocations().size());
+    }
+
+    @Test
     void autoAllocationShouldPayOldestBillFirst() {
 
         MonthlyBill newer = createBill(
@@ -163,8 +195,7 @@ class PaymentAllocationServiceTests {
                 1L, LocalDate.of(2026, 12, 19),
                 "100.00", MonthlyBill.BillStatus.CONFIRMED);
 
-        when(monthlyBillRepository
-                .findAllByCustomer_UserIdOrderByBillingStartDateDesc(10L))
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
                 .thenReturn(new ArrayList<>(List.of(newer, older)));
 
         payment.setAmountPaid(new BigDecimal("150.00"));
@@ -203,8 +234,7 @@ class PaymentAllocationServiceTests {
 
         paidAmounts.put(1L, new BigDecimal("100.00"));
 
-        when(monthlyBillRepository
-                .findAllByCustomer_UserIdOrderByBillingStartDateDesc(10L))
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
                 .thenReturn(new ArrayList<>(
                         List.of(unpaidBill, draftBill, paidBill)));
 
@@ -228,8 +258,7 @@ class PaymentAllocationServiceTests {
                 1L, LocalDate.of(2026, 12, 19),
                 "40.00", MonthlyBill.BillStatus.CONFIRMED);
 
-        when(monthlyBillRepository
-                .findAllByCustomer_UserIdOrderByBillingStartDateDesc(10L))
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
                 .thenReturn(new ArrayList<>(List.of(bill)));
 
         payment.setAmountPaid(new BigDecimal("50.00"));
@@ -249,8 +278,8 @@ class PaymentAllocationServiceTests {
                 1L, LocalDate.of(2026, 12, 19),
                 "100.00", MonthlyBill.BillStatus.CONFIRMED);
 
-        when(monthlyBillRepository.findById(1L))
-                .thenReturn(Optional.of(bill));
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
+                .thenReturn(new ArrayList<>(List.of(bill)));
 
         RecordPaymentRequest.ManualAllocation first =
                 new RecordPaymentRequest.ManualAllocation();
@@ -290,6 +319,9 @@ class PaymentAllocationServiceTests {
 
         bill.setCustomer(anotherCustomer);
 
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
+                .thenReturn(new ArrayList<>());
+
         when(monthlyBillRepository.findById(1L))
                 .thenReturn(Optional.of(bill));
 
@@ -314,8 +346,8 @@ class PaymentAllocationServiceTests {
                 1L, LocalDate.of(2026, 12, 19),
                 "100.00", MonthlyBill.BillStatus.CONFIRMED);
 
-        when(monthlyBillRepository.findById(1L))
-                .thenReturn(Optional.of(bill));
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
+                .thenReturn(new ArrayList<>(List.of(bill)));
 
         payment.setAmountPaid(new BigDecimal("20.00"));
 
@@ -338,8 +370,8 @@ class PaymentAllocationServiceTests {
 
         paidAmounts.put(1L, new BigDecimal("80.00"));
 
-        when(monthlyBillRepository.findById(1L))
-                .thenReturn(Optional.of(bill));
+        when(monthlyBillRepository.findAllByCustomerIdForUpdate(10L))
+                .thenReturn(new ArrayList<>(List.of(bill)));
 
         payment.setAmountPaid(new BigDecimal("30.00"));
 

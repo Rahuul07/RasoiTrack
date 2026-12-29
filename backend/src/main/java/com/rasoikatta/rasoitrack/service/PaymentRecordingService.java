@@ -18,6 +18,7 @@ import com.rasoikatta.rasoitrack.repository.UserRepository;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -65,7 +66,7 @@ public class PaymentRecordingService {
         this.eventPublisher = eventPublisher;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> recordPayment(
             Long billId,
             String ownerEmail,

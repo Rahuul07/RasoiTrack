@@ -6,6 +6,7 @@ import com.rasoikatta.rasoitrack.entity.*;
 import com.rasoikatta.rasoitrack.repository.*;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -31,7 +32,7 @@ public class PaymentAllocationService {
         this.balanceTransferRepository = balanceTransferRepository;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void allocatePayment(
             Payment payment,
             RecordPaymentRequest request) {
@@ -40,32 +41,38 @@ public class PaymentAllocationService {
                 ? "AUTO"
                 : request.getAllocationMode().trim().toUpperCase();
 
+        Long customerId = payment.getCustomer().getUserId();
+
+        /*
+         * Lock every bill for this customer in bill ID order.
+         * Concurrent payments for the same customer must wait here
+         * before checking or allocating any bill balance.
+         */
+        List<MonthlyBill> lockedBills =
+                monthlyBillRepository.findAllByCustomerIdForUpdate(customerId);
+
         if ("AUTO".equals(mode)) {
-            allocateAutomatically(payment);
+            allocateAutomatically(payment, lockedBills);
         } else if ("MANUAL".equals(mode)) {
-            allocateManually(payment, request.getAllocations());
+            allocateManually(payment, request.getAllocations(), lockedBills);
         } else {
             throw new IllegalArgumentException(
                     "Allocation mode must be AUTO or MANUAL.");
         }
     }
 
-    private void allocateAutomatically(Payment payment) {
-
-        Long customerId = payment.getCustomer().getUserId();
-
-        List<MonthlyBill> bills =
-                monthlyBillRepository
-                        .findAllByCustomer_UserIdOrderByBillingStartDateDesc(
-                                customerId);
+    private void allocateAutomatically(
+            Payment payment,
+            List<MonthlyBill> lockedBills) {
 
         // Oldest eligible billing period first.
-        bills.sort(
-                Comparator.comparing(MonthlyBill::getBillingStartDate));
+        lockedBills.sort(
+                Comparator.comparing(MonthlyBill::getBillingStartDate)
+                        .thenComparing(MonthlyBill::getBillId));
 
         BigDecimal remaining = payment.getAmountPaid();
 
-        for (MonthlyBill bill : bills) {
+        for (MonthlyBill bill : lockedBills) {
 
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
                 break;
@@ -93,11 +100,18 @@ public class PaymentAllocationService {
 
     private void allocateManually(
             Payment payment,
-            List<RecordPaymentRequest.ManualAllocation> allocations) {
+            List<RecordPaymentRequest.ManualAllocation> allocations,
+            List<MonthlyBill> lockedBills) {
 
         if (allocations == null || allocations.isEmpty()) {
             throw new IllegalArgumentException(
                     "At least one bill allocation is required for manual mode.");
+        }
+
+        Map<Long, MonthlyBill> lockedBillsById = new HashMap<>();
+
+        for (MonthlyBill bill : lockedBills) {
+            lockedBillsById.put(bill.getBillId(), bill);
         }
 
         BigDecimal totalAllocated = BigDecimal.ZERO;
@@ -116,15 +130,22 @@ public class PaymentAllocationService {
                         "A bill cannot appear more than once in manual allocations.");
             }
 
-            MonthlyBill bill = monthlyBillRepository
-                    .findById(item.getBillId())
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "Bill not found: " + item.getBillId()));
+            MonthlyBill bill = lockedBillsById.get(item.getBillId());
 
-            if (!bill.getCustomer().getUserId()
-                    .equals(payment.getCustomer().getUserId())) {
+            if (bill == null) {
+                MonthlyBill requestedBill = monthlyBillRepository
+                        .findById(item.getBillId())
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Bill not found: " + item.getBillId()));
+
+                if (!requestedBill.getCustomer().getUserId()
+                        .equals(payment.getCustomer().getUserId())) {
+                    throw new IllegalArgumentException(
+                            "You cannot allocate payment to another customer's bill.");
+                }
+
                 throw new IllegalArgumentException(
-                        "You cannot allocate payment to another customer's bill.");
+                        "Bill could not be locked for payment allocation. Please retry.");
             }
 
             if (balanceTransferRepository.existsBySourceBill_BillId(
