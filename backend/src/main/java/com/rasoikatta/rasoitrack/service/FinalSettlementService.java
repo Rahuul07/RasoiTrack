@@ -32,6 +32,7 @@ public class FinalSettlementService {
     private final ExtraOrderRepository extraOrderRepository;
     private final DailyMessChargeRepository dailyChargeRepository;
     private final PaymentAllocationRepository allocationRepository;
+    private final BillBalanceTransferRepository balanceTransferRepository;
 
     public FinalSettlementService(
             UserRepository userRepository,
@@ -43,7 +44,8 @@ public class FinalSettlementService {
             MealPriceRepository mealPriceRepository,
             ExtraOrderRepository extraOrderRepository,
             DailyMessChargeRepository dailyChargeRepository,
-            PaymentAllocationRepository allocationRepository) {
+            PaymentAllocationRepository allocationRepository,
+            BillBalanceTransferRepository balanceTransferRepository) {
 
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
@@ -55,6 +57,7 @@ public class FinalSettlementService {
         this.extraOrderRepository = extraOrderRepository;
         this.dailyChargeRepository = dailyChargeRepository;
         this.allocationRepository = allocationRepository;
+        this.balanceTransferRepository = balanceTransferRepository;
     }
 
     @Transactional
@@ -118,7 +121,7 @@ public class FinalSettlementService {
         for (MonthlyBill existingBill : customerBills) {
 
             if (existingBill.getBillStatus()
-                    != MonthlyBill.BillStatus.CONFIRMED) {
+                    == MonthlyBill.BillStatus.VOID) {
                 continue;
             }
 
@@ -130,8 +133,24 @@ public class FinalSettlementService {
             LocalDate billStart = existingBill.getBillingStartDate();
             LocalDate billEnd = existingBill.getBillingEndDate();
 
-            if (billStart != null && billStart.compareTo(leavingDate) <= 0
+            if (existingBill.getBillStatus()
+                    == MonthlyBill.BillStatus.DRAFT
+                    && billStart != null
+                    && !billStart.isAfter(leavingDate)) {
+
+                throw new IllegalArgumentException(
+                        "A monthly bill is still in draft for this customer. "
+                        + "Confirm or void that bill before generating final settlement.");
+            }
+
+            if (existingBill.getBillStatus()
+                    != MonthlyBill.BillStatus.CONFIRMED) {
+                continue;
+            }
+
+            if (billStart != null && !billStart.isAfter(leavingDate)
                     && (billEnd == null || !billEnd.isBefore(leavingDate))) {
+
                 throw new IllegalArgumentException(
                         "A confirmed monthly bill already covers the customer's leaving date. "
                         + "Review that bill before generating final settlement.");
@@ -140,6 +159,7 @@ public class FinalSettlementService {
             if (billEnd != null && billEnd.isBefore(leavingDate)
                     && (latestConfirmedMonthlyEnd == null
                     || billEnd.isAfter(latestConfirmedMonthlyEnd))) {
+
                 latestConfirmedMonthlyEnd = billEnd;
             }
         }
@@ -147,6 +167,7 @@ public class FinalSettlementService {
         if (latestConfirmedMonthlyEnd != null
                 && !latestConfirmedMonthlyEnd.plusDays(1)
                 .isBefore(settlementStartDate)) {
+
             settlementStartDate = latestConfirmedMonthlyEnd.plusDays(1);
         }
 
@@ -155,25 +176,42 @@ public class FinalSettlementService {
                     "There are no unbilled membership dates to settle.");
         }
 
-        if (monthlyBillRepository
-                .existsByCustomer_UserIdAndBillTypeAndBillingStartDateAndBillingEndDate(
-                        customerId,
-                        MonthlyBill.BillType.FINAL_SETTLEMENT,
-                        settlementStartDate,
-                        leavingDate)) {
-            throw new IllegalArgumentException(
-                    "A final settlement already exists for this billing period.");
+        // Prevent overlapping monthly or final-settlement bills.
+        for (MonthlyBill existingBill : customerBills) {
+
+            if (existingBill.getBillStatus()
+                    == MonthlyBill.BillStatus.VOID) {
+                continue;
+            }
+
+            LocalDate existingStart = existingBill.getBillingStartDate();
+            LocalDate existingEnd = existingBill.getBillingEndDate();
+
+            if (existingStart == null || existingEnd == null) {
+                continue;
+            }
+
+            boolean overlaps =
+                    !existingStart.isAfter(leavingDate)
+                    && !existingEnd.isBefore(settlementStartDate);
+
+            if (overlaps) {
+                throw new IllegalArgumentException(
+                        "Another non-void bill already covers part of this settlement period. "
+                        + "Review that bill before generating final settlement.");
+            }
         }
 
         BigDecimal mealCharges = ZERO;
         BigDecimal extraCharges = ZERO;
         BigDecimal dailyCharges = ZERO;
+
         BigDecimal previousBalance = calculatePreviousBalance(
                 customerBills, settlementStartDate);
 
         List<BillItem> items = new ArrayList<>();
 
-        // Calculate charges only for meals marked PRESENT.
+        // Charge only meals marked PRESENT, using the historical price.
         List<MealAttendance> attendanceRecords =
                 attendanceRepository
                         .findAllByCustomer_UserIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(
@@ -203,6 +241,13 @@ public class FinalSettlementService {
 
             BigDecimal price = applicablePrices.get(0).getPrice();
 
+            if (price == null || price.signum() < 0) {
+                throw new IllegalArgumentException(
+                        "Invalid historical meal price for "
+                        + mealType + " on "
+                        + attendance.getAttendanceDate() + ".");
+            }
+
             mealCharges = mealCharges.add(price);
 
             items.add(createItem(
@@ -217,7 +262,7 @@ public class FinalSettlementService {
                     attendance.getAttendanceId()));
         }
 
-        // Include extra items recorded during the unsettled period.
+        // Include extra orders recorded during the unsettled period.
         LocalDateTime startDateTime =
                 settlementStartDate.atStartOfDay();
 
@@ -230,6 +275,17 @@ public class FinalSettlementService {
                                 customerId, startDateTime, endDateTime);
 
         for (ExtraOrder order : extraOrders) {
+
+            if (order.getTotalAmount() == null
+                    || order.getTotalAmount().signum() < 0
+                    || order.getUnitPrice() == null
+                    || order.getQuantity() == null
+                    || order.getQuantity() <= 0) {
+
+                throw new IllegalArgumentException(
+                        "Invalid extra order amount or quantity for order "
+                        + order.getOrderId() + ".");
+            }
 
             extraCharges = extraCharges.add(order.getTotalAmount());
 
@@ -245,8 +301,8 @@ public class FinalSettlementService {
                     order.getOrderId()));
         }
 
-        // Include daily charges before the leaving date, but do not
-        // duplicate charges already included in a confirmed bill.
+        // Include daily charges before the leaving date.
+        // Do not include charges already attached to another bill version.
         List<DailyMessCharge> existingDailyCharges =
                 dailyChargeRepository
                         .findAllByCustomerIdAndChargeDateBetweenOrderByChargeDateAsc(
@@ -259,9 +315,10 @@ public class FinalSettlementService {
                             DAILY_CHARGE_SOURCE,
                             charge.getChargeId());
 
-           if (alreadyIncluded || !charge.getChargeDate().isBefore(leavingDate)) {
-    continue;
-}
+            if (alreadyIncluded
+                    || !charge.getChargeDate().isBefore(leavingDate)) {
+                continue;
+            }
 
             dailyCharges = dailyCharges.add(charge.getDailyAmount());
 
@@ -353,6 +410,7 @@ public class FinalSettlementService {
         notes.add("Only meals marked PRESENT have been charged.");
         notes.add("Historical meal prices have been used.");
         notes.add("No absence deduction has been applied.");
+        notes.add("Transferred balances have not been counted twice.");
         notes.add("The settlement is saved as a draft for Owner review.");
 
         response.setNotes(notes);
@@ -395,9 +453,19 @@ public class FinalSettlementService {
                 paid = ZERO;
             }
 
+            BigDecimal transferred =
+                    balanceTransferRepository
+                            .calculateTransferredAmountForSourceBill(
+                                    bill.getBillId());
+
+            if (transferred == null) {
+                transferred = ZERO;
+            }
+
             BigDecimal balance =
                     confirmedVersion.getGrandTotal()
                             .subtract(paid)
+                            .subtract(transferred)
                             .max(ZERO);
 
             total = total.add(balance);
