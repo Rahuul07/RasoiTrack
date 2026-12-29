@@ -1,4 +1,3 @@
-
 package com.rasoikatta.rasoitrack.service;
 
 import com.rasoikatta.rasoitrack.dto.GenerateDailyChargesRequest;
@@ -22,7 +21,7 @@ public class DailyMessChargeService {
     private final DailyMessChargeRepository dailyMessChargeRepository;
     private final MessFeeHistoryRepository messFeeHistoryRepository;
     private final CustomerMembershipRepository customerMembershipRepository;
-    private final PaymentRepository paymentRepository;
+    private final PaymentAllocationRepository paymentAllocationRepository;
     private final BillVersionRepository billVersionRepository;
     private final BillItemRepository billItemRepository;
 
@@ -32,7 +31,7 @@ public class DailyMessChargeService {
             DailyMessChargeRepository dailyMessChargeRepository,
             MessFeeHistoryRepository messFeeHistoryRepository,
             CustomerMembershipRepository customerMembershipRepository,
-            PaymentRepository paymentRepository,
+            PaymentAllocationRepository paymentAllocationRepository,
             BillVersionRepository billVersionRepository,
             BillItemRepository billItemRepository) {
 
@@ -41,7 +40,7 @@ public class DailyMessChargeService {
         this.dailyMessChargeRepository = dailyMessChargeRepository;
         this.messFeeHistoryRepository = messFeeHistoryRepository;
         this.customerMembershipRepository = customerMembershipRepository;
-        this.paymentRepository = paymentRepository;
+        this.paymentAllocationRepository = paymentAllocationRepository;
         this.billVersionRepository = billVersionRepository;
         this.billItemRepository = billItemRepository;
     }
@@ -348,22 +347,25 @@ public class DailyMessChargeService {
             Long billId,
             BigDecimal grandTotal) {
 
-        List<Payment> payments =
+        List<PaymentAllocation> allocations =
                 new ArrayList<>(
-                        paymentRepository
-                                .findAllByMonthlyBill_BillIdOrderByPaymentDateDesc(
-                                        billId));
+                        paymentAllocationRepository
+                                .findAllByBill_BillIdOrderByCreatedAtAsc(billId));
 
-        payments.sort(Comparator.comparing(Payment::getPaymentDate));
+        allocations.sort(Comparator.comparing(
+                allocation -> allocation.getPayment().getPaymentDate()));
 
-        BigDecimal totalPaid = BigDecimal.ZERO;
+        BigDecimal totalAllocated = BigDecimal.ZERO;
 
-        for (Payment payment : payments) {
+        for (PaymentAllocation allocation : allocations) {
 
-            totalPaid = totalPaid.add(payment.getAmountPaid());
+            totalAllocated = totalAllocated.add(
+                    allocation.getAllocatedAmount());
 
-            if (totalPaid.compareTo(grandTotal) >= 0) {
-                return payment.getPaymentDate().toLocalDate();
+            if (totalAllocated.compareTo(grandTotal) >= 0) {
+                return allocation.getPayment()
+                        .getPaymentDate()
+                        .toLocalDate();
             }
         }
 

@@ -40,3 +40,7 @@ SELECT
     bill_id,
     amount_paid
 FROM payments;
+
+USE rasoi_track;
+
+SELECT * FROM payment_allocations;

@@ -1,8 +1,9 @@
-
 package com.rasoikatta.rasoitrack;
 
 import com.rasoikatta.rasoitrack.dto.GenerateDailyChargesRequest;
 import com.rasoikatta.rasoitrack.entity.MonthlyBill;
+import com.rasoikatta.rasoitrack.entity.Payment;
+import com.rasoikatta.rasoitrack.entity.PaymentAllocation;
 import com.rasoikatta.rasoitrack.entity.User;
 import com.rasoikatta.rasoitrack.repository.*;
 import com.rasoikatta.rasoitrack.service.DailyMessChargeService;
@@ -12,8 +13,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,7 +32,7 @@ class DailyMessChargeServiceTests {
     @Mock private DailyMessChargeRepository dailyMessChargeRepository;
     @Mock private MessFeeHistoryRepository messFeeHistoryRepository;
     @Mock private CustomerMembershipRepository customerMembershipRepository;
-    @Mock private PaymentRepository paymentRepository;
+    @Mock private PaymentAllocationRepository paymentAllocationRepository;
     @Mock private BillVersionRepository billVersionRepository;
     @Mock private BillItemRepository billItemRepository;
 
@@ -48,6 +53,39 @@ class DailyMessChargeServiceTests {
                 new GenerateDailyChargesRequest();
         request.setAsOfDate(date);
         return request;
+    }
+
+    @Test
+    void findFullPaymentDateShouldUseOnlyAmountsAllocatedToThatBill() {
+        Payment firstPayment = new Payment();
+        firstPayment.setAmountPaid(new BigDecimal("5000.00"));
+        firstPayment.setPaymentDate(
+                LocalDateTime.of(2026, 12, 20, 10, 0));
+
+        Payment secondPayment = new Payment();
+        secondPayment.setAmountPaid(new BigDecimal("6000.00"));
+        secondPayment.setPaymentDate(
+                LocalDateTime.of(2026, 12, 22, 10, 0));
+
+        PaymentAllocation firstAllocation = new PaymentAllocation();
+        firstAllocation.setPayment(firstPayment);
+        firstAllocation.setAllocatedAmount(new BigDecimal("1000.00"));
+
+        PaymentAllocation secondAllocation = new PaymentAllocation();
+        secondAllocation.setPayment(secondPayment);
+        secondAllocation.setAllocatedAmount(new BigDecimal("2000.00"));
+
+        when(paymentAllocationRepository
+                .findAllByBill_BillIdOrderByCreatedAtAsc(1L))
+                .thenReturn(List.of(firstAllocation, secondAllocation));
+
+        LocalDate fullPaymentDate = ReflectionTestUtils.invokeMethod(
+                service,
+                "findFullPaymentDate",
+                1L,
+                new BigDecimal("3000.00"));
+
+        assertEquals(LocalDate.of(2026, 12, 22), fullPaymentDate);
     }
 
     @Test
