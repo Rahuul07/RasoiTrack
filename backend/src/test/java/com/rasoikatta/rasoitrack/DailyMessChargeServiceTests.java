@@ -1,10 +1,8 @@
+
 package com.rasoikatta.rasoitrack;
 
 import com.rasoikatta.rasoitrack.dto.GenerateDailyChargesRequest;
-import com.rasoikatta.rasoitrack.entity.MonthlyBill;
-import com.rasoikatta.rasoitrack.entity.Payment;
-import com.rasoikatta.rasoitrack.entity.PaymentAllocation;
-import com.rasoikatta.rasoitrack.entity.User;
+import com.rasoikatta.rasoitrack.entity.*;
 import com.rasoikatta.rasoitrack.repository.*;
 import com.rasoikatta.rasoitrack.service.DailyMessChargeService;
 
@@ -18,11 +16,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class DailyMessChargeServiceTests {
@@ -86,6 +87,158 @@ class DailyMessChargeServiceTests {
                 new BigDecimal("3000.00"));
 
         assertEquals(LocalDate.of(2026, 12, 22), fullPaymentDate);
+    }
+
+    @Test
+    void generateChargesShouldCreateDailyChargesAndDraftBillVersion() {
+        LocalDate asOfDate = LocalDate.now();
+        LocalDate billingStart = asOfDate.minusDays(29);
+        LocalDate billingEnd = asOfDate;
+        LocalDate dueDate = asOfDate.minusDays(2);
+
+        User customer = new User();
+        ReflectionTestUtils.setField(customer, "userId", 20L);
+        customer.setRole(User.Role.CUSTOMER);
+        customer.setAccountStatus(User.AccountStatus.ACTIVE);
+
+        MonthlyBill bill = new MonthlyBill();
+        ReflectionTestUtils.setField(bill, "billId", 1L);
+        bill.setCustomer(customer);
+        bill.setBillStatus(MonthlyBill.BillStatus.CONFIRMED);
+        bill.setBillingStartDate(billingStart);
+        bill.setBillingEndDate(billingEnd);
+        bill.setDueDate(dueDate);
+
+        BillVersion confirmedVersion = new BillVersion();
+        confirmedVersion.setVersionId(1L);
+        confirmedVersion.setMonthlyBill(bill);
+        confirmedVersion.setVersionNumber(1);
+        confirmedVersion.setVersionStatus(
+                BillVersion.VersionStatus.CONFIRMED);
+        confirmedVersion.setTotalBeforeDeductions(
+                new BigDecimal("3000.00"));
+        confirmedVersion.setTotalDeductions(BigDecimal.ZERO);
+        confirmedVersion.setGrandTotal(new BigDecimal("3000.00"));
+
+        CustomerMembership membership = new CustomerMembership();
+        membership.setCustomer(customer);
+        membership.setJoiningDate(billingStart);
+        membership.setMembershipStatus(
+                CustomerMembership.MembershipStatus.ACTIVE);
+
+        MessFeeHistory fee = new MessFeeHistory();
+        fee.setMonthlyFee(new BigDecimal("3000.00"));
+        fee.setEffectiveFrom(billingStart);
+
+        List<DailyMessCharge> savedCharges = new ArrayList<>();
+        List<BillItem> savedItems = new ArrayList<>();
+
+        when(userRepository.findByEmail("owner@test.com"))
+                .thenReturn(Optional.of(owner()));
+
+        when(monthlyBillRepository.findById(1L))
+                .thenReturn(Optional.of(bill));
+
+        when(billVersionRepository
+                .findFirstByMonthlyBill_BillIdAndVersionStatusOrderByVersionNumberDesc(
+                        1L, BillVersion.VersionStatus.CONFIRMED))
+                .thenReturn(Optional.of(confirmedVersion));
+
+        when(paymentAllocationRepository
+                .findAllByBill_BillIdOrderByCreatedAtAsc(1L))
+                .thenReturn(List.of());
+
+        when(customerMembershipRepository
+                .findMembershipsOverlappingBillingPeriod(
+                        20L, billingStart, billingEnd))
+                .thenReturn(List.of(membership));
+
+        when(dailyMessChargeRepository
+                .existsByBill_BillIdAndChargeDate(eq(1L), any(LocalDate.class)))
+                .thenReturn(false);
+
+        when(messFeeHistoryRepository.findApplicableFees(any(LocalDate.class)))
+                .thenReturn(List.of(fee));
+
+        when(dailyMessChargeRepository.save(any(DailyMessCharge.class)))
+                .thenAnswer(invocation -> {
+                    DailyMessCharge charge = invocation.getArgument(0);
+                    ReflectionTestUtils.setField(
+                            charge, "chargeId",
+                            (long) savedCharges.size() + 1);
+                    savedCharges.add(charge);
+                    return charge;
+                });
+
+        when(dailyMessChargeRepository
+                .findAllByBill_BillIdOrderByChargeDateAsc(1L))
+                .thenAnswer(invocation -> new ArrayList<>(savedCharges));
+
+        when(billVersionRepository
+                .findFirstByMonthlyBill_BillIdAndVersionStatus(
+                        1L, BillVersion.VersionStatus.DRAFT))
+                .thenReturn(Optional.empty());
+
+        when(billVersionRepository
+                .findFirstByMonthlyBill_BillIdOrderByVersionNumberDesc(1L))
+                .thenReturn(Optional.of(confirmedVersion));
+
+        when(billVersionRepository.save(any(BillVersion.class)))
+                .thenAnswer(invocation -> {
+                    BillVersion version = invocation.getArgument(0);
+                    if (version.getVersionId() == null) {
+                        version.setVersionId(2L);
+                    }
+                    return version;
+                });
+
+        when(billItemRepository
+                .findAllByBillVersion_VersionIdOrderByBillItemIdAsc(1L))
+                .thenReturn(List.of());
+
+        when(billItemRepository
+                .findAllByBillVersion_VersionIdAndItemType(
+                        2L, BillItem.ItemType.DAILY_MESS_CHARGE))
+                .thenReturn(List.of());
+
+        when(billItemRepository.save(any(BillItem.class)))
+                .thenAnswer(invocation -> {
+                    BillItem item = invocation.getArgument(0);
+                    savedItems.add(item);
+                    return item;
+                });
+
+        when(dailyMessChargeRepository.calculateTotalDailyCharges(1L))
+                .thenReturn(new BigDecimal("200.00"));
+
+        Map<String, Object> result = service.generateDailyCharges(
+                1L, "owner@test.com", request(asOfDate));
+
+        assertEquals(2, result.get("generatedChargeCount"));
+        assertEquals(new BigDecimal("200.00"), result.get("newChargesAmount"));
+        assertEquals(new BigDecimal("200.00"), result.get("totalDailyCharges"));
+        assertEquals(2, result.get("draftVersionNumber"));
+        assertEquals(new BigDecimal("3200.00"), result.get("draftGrandTotal"));
+        assertEquals("DRAFT", result.get("versionStatus"));
+        assertNull(result.get("fullPaymentDate"));
+
+        assertEquals(2, savedCharges.size());
+        assertEquals(asOfDate.minusDays(1), savedCharges.get(0).getChargeDate());
+        assertEquals(asOfDate, savedCharges.get(1).getChargeDate());
+        assertEquals(new BigDecimal("100.00"), savedCharges.get(0).getDailyAmount());
+        assertEquals(new BigDecimal("100.00"), savedCharges.get(1).getDailyAmount());
+
+        assertEquals(2, savedItems.size());
+        assertTrue(savedItems.stream().allMatch(
+                item -> item.getItemType()
+                        == BillItem.ItemType.DAILY_MESS_CHARGE));
+
+        verify(dailyMessChargeRepository, times(2))
+                .save(any(DailyMessCharge.class));
+        verify(billItemRepository, times(2))
+                .save(any(BillItem.class));
+        verify(billVersionRepository, times(2))
+                .save(any(BillVersion.class));
     }
 
     @Test
