@@ -56,11 +56,13 @@ public class RefundService {
             RecordRefundRequest request,
             String ownerEmail
     ) {
-        User owner = userRepository.findByEmail(ownerEmail)
-                .orElseThrow(() -> new IllegalArgumentException("Owner account not found."));
+        User owner = requireActiveOwner(ownerEmail);
 
-        MonthlyBill bill = monthlyBillRepository.findById(billId)
-                .orElseThrow(() -> new IllegalArgumentException("Bill not found."));
+        // Lock the bill so simultaneous refund requests cannot reserve
+        // the same refundable balance.
+        MonthlyBill bill = monthlyBillRepository.findByIdForUpdate(billId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Bill not found."));
 
         if (bill.getBillStatus() != MonthlyBill.BillStatus.CONFIRMED) {
             throw new IllegalArgumentException(
@@ -80,6 +82,10 @@ public class RefundService {
         BigDecimal totalPayments =
                 paymentAllocationRepository.calculateTotalAllocatedForBill(billId);
 
+        if (totalPayments == null) {
+            totalPayments = BigDecimal.ZERO;
+        }
+
         BigDecimal totalRefundedOrReserved =
                 refundRepository.calculateReservedRefundAmount(
                         billId,
@@ -89,6 +95,10 @@ public class RefundService {
                         )
                 );
 
+        if (totalRefundedOrReserved == null) {
+            totalRefundedOrReserved = BigDecimal.ZERO;
+        }
+
         BigDecimal refundableAmount = totalPayments
                 .subtract(confirmedVersion.getGrandTotal())
                 .subtract(totalRefundedOrReserved);
@@ -97,9 +107,11 @@ public class RefundService {
             refundableAmount = BigDecimal.ZERO;
         }
 
-        if (request.getRefundAmount() == null
+        if (request == null
+                || request.getRefundAmount() == null
                 || request.getRefundAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("Refund amount must be greater than zero.");
+            throw new IllegalArgumentException(
+                    "Refund amount must be greater than zero.");
         }
 
         if (request.getRefundAmount().compareTo(refundableAmount) > 0) {
@@ -135,11 +147,11 @@ public class RefundService {
             Refund.RefundStatus newStatus,
             String ownerEmail
     ) {
-        User owner = userRepository.findByEmail(ownerEmail)
-                .orElseThrow(() -> new IllegalArgumentException("Owner account not found."));
+        User owner = requireActiveOwner(ownerEmail);
 
-        Refund refund = refundRepository.findById(refundId)
-                .orElseThrow(() -> new IllegalArgumentException("Refund not found."));
+        Refund refund = refundRepository.findByIdForUpdate(refundId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Refund not found."));
 
         if (refund.getRefundStatus() != Refund.RefundStatus.PENDING) {
             throw new IllegalArgumentException(
@@ -193,6 +205,21 @@ public class RefundService {
         ));
 
         return toResponse(savedRefund);
+    }
+
+    private User requireActiveOwner(String ownerEmail) {
+        User owner = userRepository.findByEmail(ownerEmail)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Owner account not found."));
+
+        if (owner.getRole() != User.Role.OWNER
+                || owner.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new IllegalArgumentException(
+                    "Only an active Owner can manage refunds."
+            );
+        }
+
+        return owner;
     }
 
     @Transactional(readOnly = true)

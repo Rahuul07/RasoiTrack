@@ -27,10 +27,6 @@ public interface MonthlyBillRepository extends JpaRepository<MonthlyBill, Long> 
             Long customerId
     );
 
-    /*
-     * Locks all bills belonging to the customer in a stable order.
-     * Payment allocation uses this method before reading bill balances.
-     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT bill
@@ -40,6 +36,16 @@ public interface MonthlyBillRepository extends JpaRepository<MonthlyBill, Long> 
             """)
     List<MonthlyBill> findAllByCustomerIdForUpdate(
             @Param("customerId") Long customerId
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT bill
+            FROM MonthlyBill bill
+            WHERE bill.billId = :billId
+            """)
+    Optional<MonthlyBill> findByIdForUpdate(
+            @Param("billId") Long billId
     );
 
     boolean existsByCustomer_UserIdAndBillTypeAndBillingStartDateAndBillingEndDate(
